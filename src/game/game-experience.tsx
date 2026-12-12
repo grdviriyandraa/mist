@@ -1,0 +1,543 @@
+"use client";
+
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  avatarColors, cityBlocked, citySizes, containsTile, findPath, furniture, landmarks, normalizeRoomItems,
+  roomEntrance, roomSizes, sameTile, scenarios, startingItems, stationEntrance, swatches, validPlacement,
+  type FurnitureKind, type GamePresence, type Landmark, type Language, type RoomItem, type Rotation, type Scenario, type Tile,
+} from "./world";
+import { drawScene, getItemAt, getLandmarkAt, sceneHeight, sceneWidth, unproject, type ViewMode } from "./scene";
+import styles from "./game.module.css";
+
+export type { GamePresence, RoomItem, Scenario } from "./world";
+
+type Props = {
+  mode: ViewMode;
+  language: Language;
+  onEnterRoom?: () => void;
+  onOpenBank?: () => void;
+  onSaveScenario?: (id: Scenario) => void;
+  progress?: number;
+  storageKey?: string;
+  roomItems?: RoomItem[];
+  onRoomItemsChange?: (items: RoomItem[]) => void;
+  onPresence?: (presence: GamePresence) => void;
+  remotePlayers?: GamePresence[];
+  playerLabel?: string;
+};
+
+type Change = { before?: RoomItem; after?: RoomItem };
+type Drag = { point: Tile; item?: RoomItem; pan?: boolean; shifted?: boolean };
+
+const noPlayers: GamePresence[] = [];
+const keyboardDirection: Record<string, Tile> = {
+  ArrowUp: { x: -1, y: 0 }, w: { x: -1, y: 0 },
+  ArrowDown: { x: 1, y: 0 }, s: { x: 1, y: 0 },
+  ArrowRight: { x: 0, y: -1 }, d: { x: 0, y: -1 },
+  ArrowLeft: { x: 0, y: 1 }, a: { x: 0, y: 1 },
+};
+const directedKeys = ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"];
+const avatarNames = ["Raka", "Naya", "Dimas", "Kirana"];
+const locale = (language: Language) => language === "id" ? "id-ID" : "en-ID";
+const formatPrice = (value: number, language: Language) => new Intl.NumberFormat(locale(language), {
+  style: "currency", currency: "IDR", maximumFractionDigits: 0,
+}).format(value);
+const places = {
+  station: {
+    role: { id: "Maya · Petugas stasiun", en: "Maya · Station host" },
+    speech: { id: "Baru pulang kerja? Coba bandingkan jarak dari sini ke hunian Nusa.", en: "Coming home from work? Compare the trip from here to Nusa Residence." },
+  },
+  housing: {
+    role: { id: "Arif · Pengelola hunian", en: "Arif · Residence host" },
+    speech: { id: "Kos lebih hemat. Apartemen lebih dekat stasiun. Pilih yang sesuai rutinitasmu.", en: "The boarding room costs less. The apartment is closer to the station. Pick what fits your routine." },
+  },
+  market: {
+    role: { id: "Sari · Pedagang", en: "Sari · Shop owner" },
+    speech: { id: "Kebutuhan harian tetap perlu masuk anggaran. Coba cek rencana bulananmu.", en: "Daily essentials deserve a line in the budget. Review your monthly plan." },
+  },
+  park: {
+    role: { id: "Nina · Komunitas taman", en: "Nina · Park community" },
+    speech: { id: "Selamat datang di tempat istirahat warga. Coba lambaikan tangan avatarmu.", en: "Welcome to our neighbourhood's favourite spot. Try waving with your avatar." },
+  },
+};
+
+function equalItem(a: RoomItem | undefined, b: RoomItem | undefined) {
+  if (!a || !b) return a === b;
+  return a.id === b.id && a.kind === b.kind && sameTile(a, b)
+    && a.color === b.color && a.rotation === b.rotation && a.scale === b.scale;
+}
+
+function itemRecord(items: RoomItem[], change: Change, forward: boolean) {
+  const old = forward ? change.before : change.after;
+  const next = forward ? change.after : change.before;
+  const id = (old ?? next)?.id;
+  const live = items.find((item) => item.id === id);
+  if (!equalItem(old, live) || (next && !validPlacement(next, items))) return undefined;
+  return items.filter((item) => item.id !== id).concat(next ? [next] : []);
+}
+
+export default function GameExperience(props: Props) {
+  return <Experience key={`${props.mode}-${props.storageKey ?? "default"}`} {...props} />;
+}
+
+function Experience({
+  mode, language, onEnterRoom, onOpenBank, onSaveScenario, progress = 0, storageKey = "default",
+  roomItems, onRoomItemsChange, onPresence, remotePlayers = noPlayers, playerLabel,
+}: Props) {
+  const t = (id: string, en: string) => language === "id" ? id : en;
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const framePlayer = useRef<Tile | undefined>(undefined);
+  const [player, setPlayer] = useState<Tile>(mode === "city" ? stationEntrance : roomEntrance);
+  const [route, setRoute] = useState<Tile[]>([]);
+  const [direction, setDirection] = useState({ x: 1, y: 0 });
+  const [avatar, setAvatar] = useState(0);
+  const [emote, setEmote] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [shift, setShift] = useState<Tile>({ x: 0, y: 0 });
+  const [pan, setPan] = useState(false);
+  const [walk, setWalk] = useState(false);
+  const [scenario, setScenario] = useState<Scenario>("kos");
+  const [savedScenario, setSavedScenario] = useState(false);
+  const [localItems, setLocalItems] = useState<RoomItem[]>(startingItems);
+  const [ready, setReady] = useState(false);
+  const [selected, setSelected] = useState<string>();
+  const [catalog, setCatalog] = useState<FurnitureKind>();
+  const [cell, setCell] = useState<Tile>({ x: 5, y: 5 });
+  const [history, setHistory] = useState<Change[]>([]);
+  const [redo, setRedo] = useState<Change[]>([]);
+  const [ghost, setGhost] = useState<{ item: RoomItem; valid: boolean }>();
+  const [destination, setDestination] = useState<Landmark>();
+  const [place, setPlace] = useState<Landmark | undefined>(mode === "city" ? landmarks[0] : undefined);
+  const [notice, setNotice] = useState("");
+  const drag = useRef<Drag | undefined>(undefined);
+  const draggedKind = useRef<FurnitureKind | undefined>(undefined);
+  const items = roomItems ?? localItems;
+  const selection = items.find(({ id }) => id === selected);
+  const storage = `mylab:game:${storageKey}`;
+  const sceneProgress = Math.max(0, Math.min(100, Number.isFinite(progress) ? progress : 0));
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const data = JSON.parse(localStorage.getItem(storage) ?? "{}");
+        const storedItems = normalizeRoomItems(data.items);
+        if (storedItems) setLocalItems(storedItems);
+        if (Number.isInteger(data.avatar) && data.avatar >= 0 && data.avatar < 4) setAvatar(data.avatar);
+        if (data.scenario === "kos" || data.scenario === "apartment") {
+          setScenario(data.scenario);
+          setSavedScenario(Boolean(data.saved));
+        }
+      } catch { /* The editor remains available during blocked storage. */ }
+      setReady(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [storage]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const data = JSON.stringify({ items: localItems, avatar, scenario, saved: savedScenario });
+    try {
+      localStorage.setItem(storage, data);
+    } catch { /* In-memory edits can still be used for the current visit. */ }
+  }, [avatar, localItems, ready, savedScenario, scenario, storage]);
+
+  useEffect(() => {
+    if (mode === "room") onPresence?.({ ...player, avatar, emote });
+  }, [avatar, emote, mode, onPresence, player]);
+
+  useEffect(() => {
+    if (!emote) return;
+    const timer = window.setTimeout(() => setEmote(false), 1050);
+    return () => window.clearTimeout(timer);
+  }, [emote]);
+
+  useEffect(() => {
+    const ctx = canvas.current?.getContext("2d");
+    if (!ctx) return;
+    const end = route[0];
+    const begin = framePlayer.current ?? player;
+    const face = end ? { x: end.x - player.x, y: end.y - player.y } : direction;
+    const start = performance.now();
+    const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 40 : 142;
+    let frame = 0;
+    function render(current: number) {
+      const phase = end ? Math.min(1, (current - start) / duration) : 1;
+      const position = end ? { x: begin.x + (end.x - begin.x) * phase, y: begin.y + (end.y - begin.y) * phase } : player;
+      framePlayer.current = position;
+      drawScene(ctx!, {
+        mode, zoom, shift, player: { ...position, avatar, emote, label: playerLabel }, direction: face,
+        moving: Boolean(end) && duration > 40, cadence: current / 35, route, items, selected, ghost, remote: remotePlayers,
+        progress: sceneProgress,
+      });
+      if (end && phase < 1) frame = requestAnimationFrame(render);
+      if (end && phase === 1) {
+        setPlayer(end);
+        setDirection(face);
+        setRoute(route.slice(1));
+        if (destination && sameTile(end, destination)) {
+          setPlace(destination);
+          setDestination(undefined);
+        }
+      }
+    }
+    frame = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(frame);
+  }, [avatar, destination, direction, emote, ghost, items, mode, player, playerLabel, remotePlayers, route, sceneProgress, selected, shift, zoom]);
+
+  function move(to: Tile, target?: Landmark) {
+    if (sameTile(to, player)) {
+      setRoute([]);
+      setDestination(undefined);
+      if (target) setPlace(target);
+      return;
+    }
+    const blocked = mode === "city" ? cityBlocked : (candidate: Tile) => items.some((item) => item.kind !== "rug" && containsTile(item, candidate));
+    const path = findPath(player, to, mode === "city" ? citySizes : roomSizes, blocked);
+    if (path.length === 0) {
+      setNotice(t("Pilih jalur yang terbuka.", "Choose an open tile."));
+      return;
+    }
+    setNotice("");
+    setDestination(target);
+    setRoute(path);
+  }
+
+  function saveItems(next: RoomItem[]) {
+    if (roomItems === undefined) setLocalItems(next);
+    onRoomItemsChange?.(next);
+  }
+
+  function commit(change: Change) {
+    const next = itemRecord(items, change, true);
+    if (!next) {
+      setNotice(t("Posisi terhalang atau di luar ruang. Coba sel lain.", "Position blocked or outside the room. Try a different tile."));
+      return false;
+    }
+    saveItems(next);
+    setHistory([...history.slice(-29), change]);
+    setRedo([]);
+    setNotice(roomItems === undefined ? t("Tata letak disimpan.", "Layout saved.") : t("Perubahan dikirim.", "Edit submitted."));
+    return true;
+  }
+
+  function replay(forward: boolean) {
+    const index = forward ? redo : history;
+    const change = index.at(-1);
+    if (!change) return;
+    const next = itemRecord(items, change, forward);
+    if (!next) {
+      setNotice(t("Posisi atau objek sudah berubah. Pilih perubahan lain.", "The tile or object has changed. Choose another edit."));
+    } else {
+      saveItems(next);
+      setNotice(forward ? t("Perubahan diulang.", "Edit redone.") : t("Perubahan dibatalkan.", "Edit undone."));
+    }
+    if (forward) {
+      setRedo(redo.slice(0, -1));
+      if (next) setHistory([...history, change]);
+    } else {
+      setHistory(history.slice(0, -1));
+      if (next) setRedo([...redo, change]);
+    }
+  }
+
+  function placeItem(kind: FurnitureKind, at: Tile) {
+    const item: RoomItem = {
+      ...at, kind, id: globalThis.crypto?.randomUUID?.() ?? `item-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      rotation: 0, scale: 1, color: furniture[kind].color,
+    };
+    if (commit({ after: item })) {
+      setSelected(item.id);
+      setCatalog(undefined);
+      setCell(at);
+    }
+  }
+
+  function adjust(next: RoomItem) {
+    if (selection && commit({ before: selection, after: next })) setCell(next);
+  }
+
+  function duplicate(item: RoomItem) {
+    const id = globalThis.crypto?.randomUUID?.() ?? `copy-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    for (let y = 0; y < roomSizes.y; y++) {
+      for (let x = 0; x < roomSizes.x; x++) {
+        const next = { ...item, id, x, y };
+        if (validPlacement(next, items)) {
+          if (commit({ after: next })) {
+            setSelected(id);
+            setCell(next);
+          }
+          return;
+        }
+      }
+    }
+    setNotice(t("Belum ada ruang untuk salinan.", "There is no space for a copy."));
+  }
+
+  function interactWithCanvas(e: KeyboardEvent<HTMLCanvasElement>) {
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const delta = keyboardDirection[key];
+    if (delta) {
+      e.preventDefault();
+      move({ x: player.x + delta.x, y: player.y + delta.y });
+    }
+    if (key === "e" && mode === "city") {
+      const landmark = landmarks.find((at) => Math.max(Math.abs(at.x - player.x), Math.abs(at.y - player.y)) <= 1);
+      if (landmark) setPlace(landmark);
+    }
+  }
+
+  function logicalPoint(clientX: number, clientY: number) {
+    const rect = canvas.current!.getBoundingClientRect();
+    return { x: (clientX - rect.left) / rect.width * sceneWidth, y: (clientY - rect.top) / rect.height * sceneHeight };
+  }
+
+  function pointerStart(e: PointerEvent<HTMLCanvasElement>) {
+    if (e.button !== 0) return;
+    const point = logicalPoint(e.clientX, e.clientY);
+    drag.current = { point, pan, item: mode === "room" && !walk && !pan && !catalog ? getItemAt(point, zoom, shift, items) : undefined };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  function pointerMove(e: PointerEvent<HTMLCanvasElement>) {
+    const held = drag.current;
+    const at = logicalPoint(e.clientX, e.clientY);
+    if (!held) {
+      if (catalog && mode === "room" && !pan) previewPlacement(catalog, at);
+      return;
+    }
+    if (held.pan) {
+      const dx = at.x - held.point.x, dy = at.y - held.point.y;
+      setShift((offset) => ({ x: Math.max(-500, Math.min(500, offset.x + dx)), y: Math.max(-320, Math.min(320, offset.y + dy)) }));
+      held.point = at;
+      return;
+    }
+    if (held.item && (held.shifted || Math.hypot(at.x - held.point.x, at.y - held.point.y) > 11)) {
+      held.shifted = true;
+      const tile = unproject(mode, at, zoom, shift);
+      previewItem({ ...held.item, ...tile });
+    }
+  }
+
+  function previewItem(next: RoomItem) {
+    if (next.x < -1 || next.y < -1 || next.x > roomSizes.x || next.y > roomSizes.y) {
+      setGhost(undefined);
+      return;
+    }
+    setGhost({ item: next, valid: validPlacement(next, items) });
+  }
+
+  function previewPlacement(kind: FurnitureKind, at: Tile) {
+    previewItem({
+      ...unproject("room", at, zoom, shift), id: "__preview__", kind,
+      rotation: 0, scale: 1, color: furniture[kind].color,
+    });
+  }
+
+  function pointerEnd(e: PointerEvent<HTMLCanvasElement>) {
+    const held = drag.current;
+    const point = logicalPoint(e.clientX, e.clientY);
+    const at = unproject(mode, point, zoom, shift);
+    drag.current = undefined;
+    setGhost(undefined);
+    if (!held || held.pan) return;
+    if (mode === "city") {
+      const target = getLandmarkAt(point, zoom, shift) ?? landmarks.find((landmark) => sameTile(landmark, at));
+      move(target ?? at, target);
+      return;
+    }
+    if (walk) return move(at);
+    if (catalog) return placeItem(catalog, at);
+    if (held.item) {
+      setSelected(held.item.id);
+      if (held.shifted && !sameTile(held.item, at)) {
+        const next = { ...held.item, ...at };
+        setCell(commit({ before: held.item, after: next }) ? at : held.item);
+      } else setCell(held.item);
+    } else if (at.x >= 0 && at.y >= 0 && at.x < roomSizes.x && at.y < roomSizes.y) setCell(at);
+  }
+
+  function saveScenario() {
+    setSavedScenario(true);
+    onSaveScenario?.(scenario);
+    setNotice(t("Skenario disimpan.", "Scenario saved."));
+  }
+
+  const estimate = items.reduce((total, item) => total + furniture[item.kind].price, 0);
+  return (
+    <section className={styles.experience} aria-label={mode === "city" ? t("Peta kota", "City map") : t("Pembangun kamar", "Room builder")}>
+      <div className={styles.main}>
+        <div className={`${styles.stage} ${mode === "room" ? styles.room : ""}`}>
+          <div className={styles.sceneTitle}>
+            <span className={styles.signal} />
+            {mode === "city" ? t("Kota Cakrawala", "Cakrawala City") : t("Kamar masa depan", "Future room")}
+          </div>
+          <canvas
+            className={`${styles.canvas} ${pan ? styles.pan : ""}`} ref={canvas} width={sceneWidth} height={sceneHeight}
+            tabIndex={0} onKeyDown={interactWithCanvas}
+            aria-label={t("Adegan isometrik. Panah untuk berjalan.", "Isometric scene. Use arrow keys to walk.")}
+            onPointerDown={pointerStart} onPointerMove={pointerMove} onPointerUp={pointerEnd}
+            onPointerLeave={() => { if (!drag.current) setGhost(undefined); }}
+            onPointerCancel={() => { drag.current = undefined; setGhost(undefined); }}
+            onDragOver={(e) => {
+              if (mode !== "room" || !draggedKind.current) return;
+              e.preventDefault();
+              previewPlacement(draggedKind.current, logicalPoint(e.clientX, e.clientY));
+            }}
+            onDragLeave={() => setGhost(undefined)}
+            onDrop={(e) => {
+              const kind = draggedKind.current;
+              if (mode !== "room" || !kind) return;
+              e.preventDefault();
+              setGhost(undefined);
+              placeItem(kind, unproject(mode, logicalPoint(e.clientX, e.clientY), zoom, shift));
+            }}
+          />
+          <div className={styles.zoom} aria-label={t("Kamera", "Camera")}>
+            <button type="button" title={t("Perkecil", "Zoom out")} aria-label={t("Perkecil", "Zoom out")} onClick={() => setZoom((z) => Math.max(.65, z - .2))}>−</button>
+            <button type="button" title={t("Perbesar", "Zoom in")} aria-label={t("Perbesar", "Zoom in")} onClick={() => setZoom((z) => Math.min(2.2, z + .2))}>+</button>
+            <button type="button" aria-pressed={pan} title={t("Geser kamera", "Pan camera")} aria-label={t("Geser kamera", "Pan camera")} onClick={() => setPan(!pan)}>✥</button>
+            <button type="button" title={t("Atur ulang kamera", "Reset camera")} aria-label={t("Atur ulang kamera", "Reset camera")} onClick={() => { setZoom(1); setShift({ x: 0, y: 0 }); setPan(false); }}>⌂</button>
+          </div>
+        </div>
+        <div className={styles.toolbar}>
+          <div className={styles.actionGroup}>
+            <label className={styles.avatarLabel} htmlFor={`avatar-${mode}`}>{t("Avatar", "Avatar")}</label>
+            <select id={`avatar-${mode}`} value={avatar} onChange={(e) => setAvatar(Number(e.target.value))} style={{ borderColor: avatarColors[avatar] }}>
+              {avatarNames.map((name, i) => <option key={name} value={i}>{name}</option>)}
+            </select>
+            <button type="button" className={styles.secondary} onClick={() => setEmote(true)}>{t("Lambaikan", "Wave")} ✦</button>
+            {mode === "room" && <button type="button" className={styles.secondary} aria-pressed={walk} onClick={() => { setWalk(!walk); setCatalog(undefined); }}>{walk ? t("Edit kamar", "Edit room") : t("Berjalan", "Walk")}</button>}
+          </div>
+          {(mode === "city" || walk) && (
+            <div className={styles.arrows} aria-label={t("Pindah satu tile", "Move one tile")}>
+              {directedKeys.map((name, index) => (
+                <button type="button" className={styles.secondary} key={name}
+                  aria-label={[[t("Atas", "Up"), t("Kiri", "Left"), t("Bawah", "Down"), t("Kanan", "Right")][index], t("jalan", "walk")].join(" ")}
+                  onClick={() => move({ x: player.x + keyboardDirection[name].x, y: player.y + keyboardDirection[name].y })}
+                >{["↑", "←", "↓", "→"][index]}</button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className={styles.notice} aria-live="polite">{notice || (route.length
+          ? t("Avatar sedang berjalan…", "Avatar is walking…")
+          : mode === "room" && !walk ? t("Pilih furnitur, lalu seret atau gunakan sel di panel.", "Select furniture, then drag or use the panel's tile controls.")
+            : t("Pilih tile atau lokasi untuk bergerak.", "Choose a tile or destination to move."))}</div>
+      </div>
+      {mode === "city" ? (
+        <aside className={styles.panel}>
+          <h2>{t("Jelajahi lingkungan", "Explore the neighbourhood")}</h2>
+          <div className={styles.poiList}>
+            {landmarks.map((location) => (
+              <button type="button" className={styles.poi} aria-pressed={place?.id === location.id} key={location.id} onClick={() => move(location, location)}>
+                <span className={styles.pin} style={{ background: location.color }}>{location.marker}</span>
+                <span>{location.title[language]}</span>
+                <span className={styles.poiArrow} aria-hidden>↗</span>
+              </button>
+            ))}
+          </div>
+          {place && <div className={styles.dialogue}>
+            <strong>{places[place.id].role[language]}</strong>
+            <p>{places[place.id].speech[language]}</p>
+            {place.id === "housing" && <>
+              <fieldset className={styles.scenario}>
+                <legend>{t("Bandingkan biaya bulanan", "Compare monthly costs")}</legend>
+                {(Object.keys(scenarios) as Scenario[]).map((id) => (
+                  <label key={id} className={styles.scenarioCard}>
+                    <input type="radio" name="housing-choice" value={id} checked={scenario === id} onChange={() => { setScenario(id); setSavedScenario(false); }} />
+                    <span><b>{scenarios[id][language]}</b><small>{formatPrice(scenarios[id].rent, language)} · {scenarios[id].commute} {t("menit", "min")}</small></span>
+                  </label>
+                ))}
+              </fieldset>
+              <button type="button" className={styles.secondary} onClick={saveScenario}>{savedScenario ? t("Skenario tersimpan", "Scenario saved") : t("Simpan skenario", "Save scenario")}</button>
+            </>}
+            {place.id === "park" && <button type="button" className={styles.secondary} onClick={() => setEmote(true)}>{t("Lambaikan tangan", "Wave hello")}</button>}
+            {place.id === "market" && onOpenBank && <button type="button" className={styles.secondary} onClick={onOpenBank}>{t("Buka rencana", "Open plan")}</button>}
+          </div>}
+          {onEnterRoom && <button type="button" className={styles.primary} onClick={onEnterRoom}>{t("Masuk ke kamar", "Enter room")} <span>→</span></button>}
+        </aside>
+      ) : (
+        <aside className={styles.panel}>
+          <div className={styles.roomSummary}>
+            <span>{t("Tujuan tabungan", "Savings goal")}</span>
+            <strong>{new Intl.NumberFormat(locale(language), { maximumFractionDigits: 1 }).format(sceneProgress)}%</strong>
+            <progress aria-label={t("Progres tabungan", "Savings progress")} value={sceneProgress} max={100} />
+          </div>
+          <h2>{t("Katalog furnitur", "Furniture catalogue")}</h2>
+          <div className={styles.furniture}>
+            {(Object.keys(furniture) as FurnitureKind[]).map((kind) => (
+              <button type="button" key={kind} aria-pressed={kind === catalog} draggable
+                onDragStart={(e) => {
+                  draggedKind.current = kind;
+                  e.dataTransfer.setData("text/plain", kind);
+                  e.dataTransfer.effectAllowed = "copy";
+                }}
+                onDragEnd={() => { draggedKind.current = undefined; setGhost(undefined); }}
+                onClick={() => {
+                  setCatalog(catalog === kind ? undefined : kind);
+                  setSelected(undefined);
+                  setWalk(false);
+                  setNotice(t("Pilih tile yang kosong untuk meletakkan furnitur.", "Choose an empty tile to place furniture."));
+                }}>
+                <span style={{ color: furniture[kind].color }} aria-hidden>{furniture[kind].icon}</span>
+                {furniture[kind][language]}
+              </button>
+            ))}
+          </div>
+          <div className={styles.inspector}>
+            <label className={styles.itemSelect}>{t("Objek di kamar", "Items in room")}
+              <select aria-label={t("Objek di kamar", "Items in room")} value={selection?.id ?? ""} onChange={(e) => {
+                const item = items.find(({ id }) => id === e.target.value);
+                setSelected(item?.id);
+                setCatalog(undefined);
+                if (item) setCell(item);
+              }}>
+                <option value="">{t("Pilih objek", "Select item")}</option>
+                {items.map((item, index) => <option key={item.id} value={item.id}>{furniture[item.kind][language]} {index + 1}</option>)}
+              </select>
+            </label>
+            {(selection || catalog) && <>
+              <div className={styles.cells}>
+                <label>{t("Kolom", "Column")}
+                  <select aria-label={t("Kolom", "Column")} value={cell.x} onChange={(e) => setCell({ ...cell, x: Number(e.target.value) })}>
+                    {Array.from({ length: roomSizes.x }, (_, x) => <option key={x} value={x}>{x + 1}</option>)}
+                  </select>
+                </label>
+                <label>{t("Baris", "Row")}
+                  <select aria-label={t("Baris", "Row")} value={cell.y} onChange={(e) => setCell({ ...cell, y: Number(e.target.value) })}>
+                    {Array.from({ length: roomSizes.y }, (_, y) => <option key={y} value={y}>{y + 1}</option>)}
+                  </select>
+                </label>
+                <button type="button" className={styles.secondary} onClick={() => {
+                  if (catalog) placeItem(catalog, cell);
+                  else if (selection && !sameTile(selection, cell)) adjust({ ...selection, ...cell });
+                }}>{catalog ? t("Letakkan", "Place") : t("Pindahkan", "Move")}</button>
+              </div>
+              {selection && <>
+                <div className={styles.edits}>
+                  <button type="button" className={styles.secondary} onClick={() => adjust({ ...selection, rotation: ((selection.rotation + 1) % 4) as Rotation })}>{t("Putar", "Rotate")}</button>
+                  <button type="button" className={styles.secondary} onClick={() => adjust({ ...selection, scale: selection.scale === 1 ? 2 : 1 })}>{selection.scale === 1 ? t("Perbesar", "Enlarge") : t("Perkecil", "Shrink")}</button>
+                  <button type="button" className={styles.secondary} onClick={() => duplicate(selection)}>{t("Salin", "Duplicate")}</button>
+                  <button type="button" className={styles.secondary} onClick={() => {
+                    if (commit({ before: selection })) setSelected(undefined);
+                  }}>{t("Hapus", "Delete")}</button>
+                </div>
+                <div className={styles.swatches} aria-label={t("Warna furnitur", "Furniture colors")}>
+                  {swatches.map((color, index) => <button key={color} type="button" style={{ background: color }}
+                    aria-label={`${t("Warna", "Color")} ${index + 1}`} aria-pressed={selection.color === color}
+                    onClick={() => adjust({ ...selection, color })} />)}
+                </div>
+              </>}
+            </>}
+            <div className={styles.edits}>
+              <button type="button" className={styles.secondary} disabled={!history.length} onClick={() => replay(false)}>↶ {t("Batal", "Undo")}</button>
+              <button type="button" className={styles.secondary} disabled={!redo.length} onClick={() => replay(true)}>↷ {t("Ulangi", "Redo")}</button>
+            </div>
+          </div>
+          <div className={styles.estimate}><span>{t("Estimasi furnitur", "Furniture estimate")}</span><strong>{formatPrice(estimate, language)}</strong></div>
+          {onOpenBank && <button type="button" className={styles.primary} onClick={onOpenBank}>{t("Atur rencana tabungan", "Set up savings plan")} <span>→</span></button>}
+        </aside>
+      )}
+    </section>
+  );
+}

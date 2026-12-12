@@ -1,0 +1,84 @@
+import { type NextRequest, NextResponse } from "next/server";
+import {
+  collaborationCookie, CollaborationError, command, readRoom, sessionSeconds,
+  type VerifiedFinance,
+} from "../../../features/collaboration/service";
+import { FINANCE_COOKIE, financeSessionId, readFinanceProgress } from "../../../features/finance/store";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+function json(body: unknown, status = 200) {
+  return NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
+}
+
+function errorResponse(error: unknown) {
+  if (error instanceof CollaborationError) return json({ notice: error.code }, error.status);
+  console.error("Collaboration store unavailable", error instanceof Error ? error.name : "unknown");
+  return json({ notice: "unavailable" }, 503);
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    return json(await readRoom(
+      request.cookies.get(collaborationCookie)?.value,
+      request.nextUrl.searchParams.get("roomId") ?? "",
+    ));
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+async function financeFor(
+  request: NextRequest, token: string | undefined, input: Record<string, unknown>,
+): Promise<VerifiedFinance | undefined> {
+  const needsFinance = input.action === "consent" && input.share === true
+    || input.action === "heartbeat" && input.avatar === undefined;
+  if (!needsFinance || typeof input.roomId !== "string") return;
+  const account = financeSessionId(request.cookies.get(FINANCE_COOKIE)?.value);
+  if (!account) return;
+  const { room } = await readRoom(token, input.roomId);
+  const self = room.members.find(({ id }) => id === room.selfId);
+  if (!self || input.action === "heartbeat" && !room.shareProgress) return;
+  const persona = self.role === "owner" ? "raka" : "naya";
+  const progress = await readFinanceProgress(account, persona);
+  if (progress) return { id: account, saved: progress.saved };
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const origin = request.headers.get("origin");
+    if (origin) {
+      const authority = new URL(origin).host;
+      const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+      if (authority !== host) throw new CollaborationError(403, "access");
+    }
+    if (!request.headers.get("content-type")?.startsWith("application/json")) {
+      throw new CollaborationError(400, "invalid");
+    }
+    const body = await request.text();
+    if (body.length > 30_000) throw new CollaborationError(413, "invalid");
+    let input: Record<string, unknown>;
+    try {
+      input = JSON.parse(body);
+    } catch {
+      throw new CollaborationError(400, "invalid");
+    }
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new CollaborationError(400, "invalid");
+    }
+    const token = request.cookies.get(collaborationCookie)?.value;
+    const { response, cookie } = await command(token, input, await financeFor(request, token, input));
+    const result = json(response);
+    if (cookie) {
+      result.cookies.set(collaborationCookie, cookie, {
+        httpOnly: true, secure: request.nextUrl.protocol === "https:"
+          || request.headers.get("x-forwarded-proto") === "https",
+        sameSite: "lax", path: "/", maxAge: sessionSeconds,
+      });
+    }
+    return result;
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

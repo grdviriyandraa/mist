@@ -1,0 +1,548 @@
+'use client'
+
+import { useEffect, useId, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import Link from 'next/link'
+import {
+  ArrowDownLeft, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, Banknote, Check,
+  ChevronRight, CircleAlert, Clock3, Compass, House, ListChecks, Plus, ReceiptText, ShieldCheck, Sparkles, Target, Wallet, X,
+} from 'lucide-react'
+import { bills, capacity, matchBlend, personas } from './model'
+import type { EventKind, FinanceOperation, IncomeSource, LedgerEvent, Outcome, Persona, Plan, Style } from './model'
+import type { FinanceSnapshot } from './store'
+import styles from './finance.module.css'
+
+type View = 'onboarding' | 'workspace' | 'blend' | 'plan' | 'fund' | 'payments' | 'goals'
+type Locale = 'id' | 'en'
+type Draft = Omit<Plan, 'version'>
+
+interface Props {
+  language: Locale
+  onOpenLab?: () => void
+  onProgress?: (progress: number) => void
+  initialView?: string
+  mode?: Persona
+}
+
+const allViews: View[] = ['onboarding', 'workspace', 'blend', 'plan', 'fund', 'payments', 'goals']
+const stylesByName = {
+  growth: ['Bertumbuh', 'Growth-oriented'],
+  stability: ['Stabil', 'Stability-first'],
+  balanced: ['Seimbang', 'Balanced lifestyle'],
+  business: ['Wirausaha', 'Entrepreneurial'],
+} satisfies Record<Style, [string, string]>
+
+const styleDescriptions = {
+  growth: ['Menyiapkan target jangka panjang', 'Prepare for longer-term goals'],
+  stability: ['Membangun buffer lebih dulu', 'Build a reserve first'],
+  balanced: ['Menyeimbangkan tujuan dan kebutuhan', 'Balance goals and essentials'],
+  business: ['Merencanakan pendapatan bervariasi', 'Plan for variable income'],
+} satisfies Record<Style, [string, string]>
+
+const sourceNames: Record<IncomeSource, [string, string]> = {
+  external: ['Transfer dari rekening lain', 'Transfer from another account'],
+  salary: ['Gaji terkonfirmasi', 'Confirmed salary'],
+  allowance: ['Uang saku', 'Allowance'],
+  project: ['Penerimaan proyek terkonfirmasi', 'Confirmed project receipt'],
+}
+
+const eventNames: Record<EventKind, [string, string]> = {
+  fund: ['Dana masuk', 'Funds received'], pay: ['Pembayaran', 'Payment'], save: ['Setoran tujuan', 'Goal contribution'],
+}
+
+const statuses = {
+  settled: ['Berhasil', 'Settled'], pending: ['Tertunda', 'Pending'], failed: ['Gagal', 'Failed'], reversed: ['Dibalik', 'Reversed'],
+} as const
+
+const errorMessages: Record<string, [string, string]> = {
+  approve_first: ['Setujui rencana terlebih dahulu.', 'Approve a plan first.'],
+  already_paid: ['Tagihan ini sudah dibayar.', 'This bill has already been paid.'],
+  insufficient_capacity: ['Dana yang dapat dialokasikan belum cukup untuk setoran ini.', 'Your allocation capacity is too low for this contribution.'],
+  insufficient_balance: ['Dana yang tersedia setelah buffer belum cukup.', 'Available funds after the reserve are too low.'],
+  bill_in_progress: ['Tagihan ini sudah dibayar atau masih diproses.', 'This bill is paid or already in progress.'],
+  operation_conflict: ['Permintaan ini sudah pernah digunakan. Muat ulang lalu coba lagi.', 'This request ID was already used. Reload and try again.'],
+  plan_changed: ['Rencana telah berubah di tab lain. Muat ulang sebelum menyetujui.', 'The plan changed in another tab. Reload before approving.'],
+  invalid_request: ['Periksa nominal dan pilih tindakan yang tersedia.', 'Check the amount and select an available action.'],
+  unavailable: ['Layanan simulasi belum dapat diakses. Coba lagi.', 'The simulation service is unavailable. Try again.'],
+}
+
+function normalizeView(view?: string): View {
+  return allViews.find((item) => item === view) ?? 'workspace'
+}
+
+function formatMoney(value: number, language: Locale) {
+  const formatted = new Intl.NumberFormat(language === 'id' ? 'id-ID' : 'en-ID', { maximumFractionDigits: 0 }).format(value)
+  return `Rp${formatted}`
+}
+
+function operationKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+async function requestFinance(persona: Persona, options?: RequestInit): Promise<FinanceSnapshot> {
+  const response = await fetch(`/api/finance?persona=${persona}`, { cache: 'no-store', ...options })
+  const result = await response.json() as FinanceSnapshot | { error: string }
+  if (!response.ok) throw new Error('error' in result ? result.error : 'unavailable')
+  return result as FinanceSnapshot
+}
+
+type Confirm = { operation: FinanceOperation; title: string; description: string }
+
+export default function FinanceExperience({ language, onOpenLab, onProgress, initialView, mode = 'raka' }: Props) {
+  const [navigation, setNavigation] = useState<{ preset?: string; view: View }>(() => ({ preset: initialView, view: normalizeView(initialView) }))
+  const view = navigation.preset === initialView ? navigation.view : normalizeView(initialView)
+  const [snapshot, setSnapshot] = useState<FinanceSnapshot | null>(null)
+  const [confirmation, setConfirmation] = useState<Confirm | null>(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [revision, reload] = useState(0)
+  const pendingKey = useRef<{ signature: string; key: string } | null>(null)
+  const writeInProgress = useRef(false)
+  const reportProgress = useRef(onProgress)
+  useEffect(() => { reportProgress.current = onProgress }, [onProgress])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    requestFinance(mode, { signal: controller.signal }).then((data) => {
+      if (controller.signal.aborted) return
+      setSnapshot(data)
+      reportProgress.current?.(data.financials.progress)
+    }).catch(() => {
+      if (!controller.signal.aborted) setError('unavailable')
+    })
+    return () => controller.abort()
+  }, [mode, revision])
+
+  const languageIndex = language === 'id' ? 0 : 1
+  const t = (id: string, en: string) => languageIndex === 0 ? id : en
+  const money = (amount: number) => formatMoney(amount, language)
+  const names: Record<View, string> = {
+    onboarding: t('Mulai', 'Get started'), workspace: t('Ringkasan', 'Overview'),
+    blend: 'Financial Blend', plan: t('Rencana', 'Plan'), fund: t('Isi dana', 'Add funds'),
+    payments: t('Bayar', 'Pay'), goals: t('Tujuan', 'Goal'),
+  }
+  const titles: Record<View, string> = {
+    onboarding: t('Mulai dari tujuanmu', 'Start with your goal'),
+    workspace: t('Ruang finansial', 'Financial workspace'),
+    blend: t('Temukan gaya finansialmu', 'Find your financial style'),
+    plan: t('Rancang alokasi bulanan', 'Plan your monthly allocation'),
+    fund: t('Isi dana simulasi', 'Add simulated funds'),
+    payments: t('Bayar kebutuhanmu', 'Pay your essentials'),
+    goals: t('Menabung untuk tujuanmu', 'Save toward your goal'),
+  }
+
+  function changeView(next: View) {
+    setError('')
+    setNotice('')
+    setNavigation({ preset: initialView, view: next })
+  }
+
+  async function commit(operation: FinanceOperation, nextView?: View) {
+    if (writeInProgress.current) return
+    writeInProgress.current = true
+    setBusy(true)
+    setError('')
+    setNotice('')
+    const signature = JSON.stringify(operation)
+    if (pendingKey.current?.signature !== signature) pendingKey.current = { signature, key: operationKey() }
+    try {
+      const data = await requestFinance(mode, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...operation, key: pendingKey.current.key }),
+      })
+      pendingKey.current = null
+      setSnapshot(data)
+      reportProgress.current?.(data.financials.progress)
+      setConfirmation(null)
+      if (nextView) setNavigation({ preset: initialView, view: nextView })
+      setNotice(t('Perubahan tersimpan.', 'Changes saved.'))
+    } catch (exception) {
+      const code = exception instanceof Error ? exception.message : 'unavailable'
+      setError(code in errorMessages ? code : 'unavailable')
+    } finally {
+      writeInProgress.current = false
+      setBusy(false)
+    }
+  }
+
+  function review(operation: FinanceOperation, title: string, description: string) {
+    setNotice('')
+    setError('')
+    setConfirmation({ operation, title, description })
+  }
+
+  const data = snapshot?.owner === mode ? snapshot : null
+  const errorText = error ? (errorMessages[error] ?? errorMessages.unavailable)[languageIndex] : ''
+
+  return (
+    <section className={styles.experience} aria-label={t('Simulasi keuangan', 'Banking simulation')}>
+      <aside className={styles.sidebar}>
+        <div className={styles.sidebarTop}>
+          <div className={styles.mark}><Wallet aria-hidden="true" size={21} /></div>
+          <div><strong>My Lab</strong><small>{t('Ruang finansial', 'Financial space')}</small></div>
+        </div>
+        <nav aria-label={t('Menu finansial', 'Financial navigation')} className={styles.nav}>
+          {([
+            ['workspace', House], ['blend', Sparkles], ['plan', ListChecks], ['fund', Plus], ['payments', ReceiptText], ['goals', Target],
+          ] as const).map(([item, Icon]) => (
+            <button type="button" key={item} className={view === item ? styles.active : ''} aria-current={view === item ? 'page' : undefined} onClick={() => changeView(item)}>
+              <Icon size={18} aria-hidden="true" /><span>{names[item]}</span>
+            </button>
+          ))}
+        </nav>
+        {onOpenLab
+          ? <button type="button" onClick={onOpenLab} className={styles.back}><ArrowLeft size={17} aria-hidden="true" />{t('Kembali ke kamar', 'Back to room')}</button>
+          : <Link href="/lab/build/studio" className={styles.back}><ArrowLeft size={17} aria-hidden="true" />{t('Kembali ke kamar', 'Back to room')}</Link>}
+      </aside>
+      <div className={styles.main}>
+        <header className={styles.heading}>
+          <span className={styles.simulation}><ShieldCheck aria-hidden="true" size={15} />{t('Simulasi demo kompetisi', 'Competition demo simulation')}</span>
+          <h1>{titles[view]}</h1>
+          {(view === 'workspace' || view === 'onboarding') && <p>{t('Kelola dana simulasi dan lihat dampaknya terhadap tujuan di My Lab.', 'Manage simulated funds and see how they move your My Lab goal forward.')}</p>}
+        </header>
+        {!data && <div className={styles.panel}>
+          <p role="status">{errorText || t('Memuat akun simulasi…', 'Loading simulated account…')}</p>
+          {errorText && <button className={styles.primary} onClick={() => { setError(''); reload((value) => value + 1) }}>{t('Coba lagi', 'Retry')}</button>}
+        </div>}
+        {data && <>
+          {!confirmation && errorText && <div className={styles.alert} role="alert"><CircleAlert size={18} aria-hidden="true" /> {errorText} <button onClick={() => { setError(''); reload((value) => value + 1) }}>{t('Muat ulang', 'Reload')}</button></div>}
+          {notice && <div className={styles.success} role="status"><Check size={18} aria-hidden="true" /> {notice}</div>}
+          {view === 'onboarding' && (
+            <div className={styles.panel}>
+              <div className={styles.goalIcon}><Target aria-hidden="true" size={22} /></div>
+              <h2>{t(`Tujuan demo ${personas[mode].name}`, `${personas[mode].name}’s demo goal`)}</h2>
+              <p>{t(`Mulai dengan target ${money(data.financials.target)}. Sesuaikan nominal dan buffer sebelum menyetujui rencana.`, `Start with a ${money(data.financials.target)} target. Adjust the amount and reserve before approving your plan.`)}</p>
+              <div className={styles.actions}>
+                <button className={styles.primary} type="button" onClick={() => changeView('blend')}>Financial Blend <ArrowRight size={16} aria-hidden="true" /></button>
+                <button className={styles.secondary} type="button" onClick={() => changeView('plan')}>{t('Langsung ke rencana', 'Go to plan')}</button>
+              </div>
+            </div>
+          )}
+          {view === 'workspace' && (
+            <Workspace data={data} language={language} names={names} onNavigate={changeView} />
+          )}
+          {view === 'blend' && (
+            <Blend language={language} current={data.blend} busy={busy} onChoose={(style) => void commit({ type: 'blend', style }, 'plan')} />
+          )}
+          {view === 'plan' && (
+            <PlanPanel key={data.plan.version} data={data} language={language} busy={busy} onApprove={(plan) => review(
+              { type: 'approve', expectedVersion: data.plan.version, plan },
+              t('Setujui rencana simulasi?', 'Approve this simulated plan?'),
+              t(`Targetmu ${money(plan.target)} dengan buffer ${money(plan.buffer)}.`, `Your target is ${money(plan.target)} with a ${money(plan.buffer)} reserve.`),
+            )} />
+          )}
+          {(view === 'fund' || view === 'payments' || view === 'goals') && <>
+            {!data.approvedPlan && <div className={styles.alert}><CircleAlert size={18} aria-hidden="true" /> {t('Setujui rencana sebelum melakukan transaksi.', 'Approve a plan before making a transaction.')} <button onClick={() => changeView('plan')}>{names.plan}</button></div>}
+            {view === 'fund' && (
+              <Funding key={data.accountId} data={data} language={language} busy={busy} onReview={(amount, source, outcome) => review(
+                { type: 'fund', amount, source, outcome },
+                t('Tinjau penambahan dana', 'Review funding'),
+                t(`${money(amount)} · ${sourceNames[source][0]} · ${statuses[outcome][0]}`, `${money(amount)} · ${sourceNames[source][1]} · ${statuses[outcome][1]}`),
+              )} />
+            )}
+            {view === 'payments' && (
+              <Payments data={data} language={language} busy={busy} onReview={(bill, outcome) => review(
+                { type: 'pay', billId: bill.id, outcome },
+                t('Tinjau pembayaran simulasi', 'Review simulated payment'),
+                `${t(bill.idLabel, bill.enLabel)} · ${money(bill.amount)} · ${statuses[outcome][languageIndex]}`,
+              )} />
+            )}
+            {view === 'goals' && (
+              <Goal key={data.accountId} data={data} language={language} busy={busy} onReview={(amount, outcome) => review(
+                { type: 'save', amount, outcome },
+                t('Tinjau setoran tujuan', 'Review goal contribution'),
+                t(`${money(amount)} · ${statuses[outcome][0]}. Progres mengikuti setoran yang berhasil.`, `${money(amount)} · ${statuses[outcome][1]}. Progress follows settled contributions.`),
+              )} />
+            )}
+          </>}
+          {view !== 'blend' && view !== 'plan' && (
+            <History data={data} language={language} busy={busy} onAdjust={(event, outcome) => {
+              const operation: FinanceOperation = outcome === 'reversed' ? { type: 'reverse', id: event.id } : { type: 'resolve', id: event.id, outcome }
+              review(operation, t('Konfirmasi perubahan kuitansi', 'Confirm receipt update'), `${money(event.amount)} · ${statuses[outcome][languageIndex]}`)
+            }} />
+          )}
+        </>}
+      </div>
+      {confirmation && <ConfirmationDialog
+        confirmation={confirmation}
+        language={language}
+        busy={busy}
+        error={errorText}
+        onClose={() => { setConfirmation(null); setError('') }}
+        onConfirm={() => void commit(confirmation.operation, confirmation.operation.type === 'approve' ? 'fund' : undefined)}
+      />}
+    </section>
+  )
+}
+
+interface BaseProps { data: FinanceSnapshot; language: Locale }
+
+function Workspace({ data, language, names, onNavigate }: BaseProps & { names: Record<View, string>; onNavigate: (view: View) => void }) {
+  const t = (id: string, en: string) => language === 'id' ? id : en
+  const { financials, owner } = data
+  const money = (value: number) => formatMoney(value, language)
+  const next = !data.approvedPlan ? 'plan' : !financials.funded ? 'fund' : financials.outstanding ? 'payments' : 'goals'
+  return <>
+    <div className={styles.overviewGrid}>
+      <div className={styles.balanceCard}>
+        <div><Wallet size={19} aria-hidden="true" /><span>{t('Dompet simulasi', 'Demo wallet')}</span></div>
+        <span className={styles.accountName}>{personas[owner].name} • My Lab</span>
+        <span className={styles.balanceLabel}>{t('Dana tersedia', 'Available funds')}</span>
+        <strong>{money(financials.balance)}</strong>
+        <span className={styles.balanceExtra}>{t('Termasuk buffer', 'Reserve included')} {money(financials.buffer)}</span>
+      </div>
+      <div className={styles.goalCard}>
+        <div className={styles.goalIcon}><Target size={23} aria-hidden="true" /></div>
+        <strong>{t('Progres tujuan', 'Goal progress')}</strong>
+        <div className={styles.goalValue}>{money(financials.saved)} <span>/ {money(financials.target)}</span></div>
+        <Progress value={financials.progress} label={t('Progres tujuan', 'Goal progress')} />
+        <button type="button" className={styles.textButton} onClick={() => onNavigate('goals')}>
+          {t('Lihat tujuan', 'View goal')} <ArrowRight size={16} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+    <div className={styles.quickActions}>
+      {([['fund', ArrowDownLeft], ['payments', ArrowUpRight], ['goals', Target], ['plan', ListChecks]] as const).map(([item, Icon]) => (
+        <button type="button" key={item} onClick={() => onNavigate(item)}><Icon size={20} aria-hidden="true" /> {names[item]}</button>
+      ))}
+    </div>
+    <div className={styles.nextAction}>
+      <Compass size={22} aria-hidden="true" />
+      <div><strong>{t('Langkah berikutnya', 'Next step')}</strong><span>{t('Lanjutkan perjalanan finansialmu.', 'Continue your financial journey.')}</span></div>
+      <button type="button" className={styles.primary} onClick={() => onNavigate(next)}>{names[next]} <ChevronRight size={17} aria-hidden="true" /></button>
+    </div>
+  </>
+}
+
+function Choice({ children, active, onClick }: { children: ReactNode; active: boolean; onClick: () => void }) {
+  return <button type="button" className={`${styles.choice} ${active ? styles.selected : ''}`} onClick={onClick} aria-pressed={active}>{children}</button>
+}
+
+function Blend({ language, current, busy, onChoose }: {
+  language: Locale; current: FinanceSnapshot['blend']; busy: boolean; onChoose: (style: Style | 'skip') => void
+}) {
+  const t = (id: string, en: string) => language === 'id' ? id : en
+  const [profile, setProfile] = useState([80, 60, 50, 30])
+  const [compare, setCompare] = useState(false)
+  const [selection, setSelection] = useState<FinanceSnapshot['blend']>(current)
+  const matches = matchBlend(profile)
+  return <div className={styles.panel}>
+    <h2>{t('Prioritasmu saat ini', 'Your priorities today')}</h2>
+    <p>{t('Sesuaikan empat preferensi atau langsung pilih gaya yang terasa cocok.', 'Adjust four preferences or choose the style that feels right for you.')}</p>
+    <div className={styles.fieldGrid}>
+      {[
+        t('Pertumbuhan', 'Growth'), t('Stabilitas', 'Stability'), t('Gaya hidup', 'Lifestyle'), t('Usaha', 'Business'),
+      ].map((name, index) => <label key={name} className={styles.slider}>{name}<output>{profile[index]}</output>
+        <input type="range" min={0} max={100} value={profile[index]} onChange={(event) => setProfile((previous) => previous.map((item, position) => position === index ? Number(event.target.value) : item))} />
+      </label>)}
+    </div>
+    <button type="button" className={styles.secondary} onClick={() => { setCompare(true); setSelection(matches[0].style) }}>
+      <Sparkles size={17} aria-hidden="true" /> {t('Cocokkan gaya', 'Match a style')}
+    </button>
+    <div className={styles.styleGrid}>
+      {(Object.keys(stylesByName) as Style[]).map((style) => <Choice key={style} active={selection === style} onClick={() => setSelection(style)}>
+        <strong>{t(...stylesByName[style])}</strong>
+        {compare && <small>{Math.round(matches.find((item) => item.style === style)!.similarity)}% {t('cocok', 'match')}</small>}
+        {!compare && <small>{t(...styleDescriptions[style])}</small>}
+      </Choice>)}
+    </div>
+    {compare && <p>{t('Skor memakai rata-rata selisih empat preferensi. Kamu bebas memilih gaya lain.', 'The score uses the average difference across four preferences. You can choose any style.')}</p>}
+    <div className={styles.actions}>
+      <button type="button" className={styles.primary} onClick={() => selection && onChoose(selection)} disabled={!selection || busy}>{t('Gunakan pilihan', 'Use selection')} <ArrowRight size={17} aria-hidden="true" /></button>
+      <button type="button" className={styles.secondary} onClick={() => onChoose('skip')} disabled={busy}>{t('Lewati', 'Skip')}</button>
+    </div>
+  </div>
+}
+
+function MoneyField({ name, value, onChange, min = 0 }: { name: string; value: number; onChange: (value: number) => void; min?: number }) {
+  return <label className={styles.field}>{name}<span><span>Rp</span><input type="number" inputMode="numeric" min={min} max={100_000_000_000} step={1} required value={value} onChange={(event) => onChange(Number(event.target.value))} /></span></label>
+}
+
+function PlanPanel({ data, language, busy, onApprove }: BaseProps & { busy: boolean; onApprove: (plan: Draft) => void }) {
+  const t = (id: string, en: string) => language === 'id' ? id : en
+  const money = (value: number) => formatMoney(value, language)
+  const [draft, setDraft] = useState<Draft>({
+    income: data.plan.income, expenses: data.plan.expenses, buffer: data.plan.buffer,
+    contribution: data.plan.contribution, target: data.plan.target,
+  })
+  const plan = capacity(draft.income, draft.expenses, 0, draft.buffer, draft.contribution)
+  const [costs, setCosts] = useState({ current: 3_800_000, future: 4_500_000 })
+  const gap = Math.max(0, costs.future - costs.current)
+  const headroom = Math.max(0, draft.income - draft.expenses - draft.buffer)
+  const rehearsal = Math.min(gap, headroom, draft.contribution)
+  const fields: [keyof Draft, string, number?][] = [
+    ['income', t('Estimasi penghasilan bulanan', 'Estimated monthly income')],
+    ['expenses', t('Kebutuhan dan tagihan', 'Essentials and obligations')],
+    ['buffer', t('Buffer likuid', 'Liquid reserve')],
+    ['contribution', t('Kontribusi yang diinginkan', 'Desired contribution')],
+    ['target', t('Target tujuan', 'Goal target'), 1],
+  ]
+  return <form className={styles.panel} onSubmit={(event) => { event.preventDefault(); onApprove(draft) }}>
+    <div className={styles.panelHeading}><h2>{t('Anggaran untuk satu bulan', 'One-month budget')}</h2>
+      {data.approvedPlan && <span className={styles.tag}>{t('Disetujui', 'Approved')} v{data.approvedPlan.version}</span>}
+    </div>
+    <p>{t('Penghasilan di sini adalah estimasi perencanaan. Saldo akun berubah melalui transaksi simulasi yang berhasil.', 'Income here is a planning estimate. The account balance changes through settled simulated transactions.')}</p>
+    <div className={styles.fieldGrid}>
+      {fields.map(([key, label, min]) => <MoneyField key={key} name={label} value={draft[key]} min={min} onChange={(value) => setDraft((previous) => ({ ...previous, [key]: value }))} />)}
+    </div>
+    <div className={styles.estimate}>
+      <div><span>{t('Perkiraan kontribusi layak', 'Estimated affordable saving')}</span><strong>{money(plan.saving)}</strong></div>
+      <div><span>{t('Perkiraan kekurangan likuiditas', 'Estimated liquidity shortfall')}</span><strong>{money(plan.shortfall)}</strong></div>
+    </div>
+    <h3>{t('Coba perubahan biaya hidup', 'Rehearse a change in living costs')}</h3>
+    <div className={styles.fieldGrid}>
+      <MoneyField name={t('Biaya saat ini', 'Current costs')} value={costs.current} onChange={(current) => setCosts({ ...costs, current })} />
+      <MoneyField name={t('Biaya setelah pindah', 'Costs after moving')} value={costs.future} onChange={(future) => setCosts({ ...costs, future })} />
+    </div>
+    <p>{t('Selisih biaya', 'Monthly increase')} <strong>{money(gap)}</strong> · {t('Setoran latihan yang layak', 'Affordable rehearsal')} <strong>{money(rehearsal)}</strong></p>
+    <button type="submit" className={styles.primary} disabled={busy}>{t('Tinjau persetujuan', 'Review approval')} <ArrowRight size={16} aria-hidden="true" /></button>
+  </form>
+}
+
+function OutcomeField({ language, value, onChange }: { language: Locale; value: Outcome; onChange: (value: Outcome) => void }) {
+  const index = language === 'id' ? 0 : 1
+  return <label className={styles.field}>{language === 'id' ? 'Skenario simulasi' : 'Simulation scenario'}
+    <select value={value} onChange={(event) => onChange(event.target.value as Outcome)}>
+      {(['settled', 'pending', 'failed'] as const).map((status) => <option key={status} value={status}>{statuses[status][index]}</option>)}
+    </select>
+  </label>
+}
+
+function Funding({ data, language, busy, onReview }: BaseProps & { busy: boolean; onReview: (amount: number, source: IncomeSource, outcome: Outcome) => void }) {
+  const t = (id: string, en: string) => language === 'id' ? id : en
+  const [amount, setAmount] = useState<number>(personas[data.owner].funding)
+  const [source, setSource] = useState<IncomeSource>(personas[data.owner].source)
+  const [outcome, setOutcome] = useState<Outcome>('settled')
+  return <form className={styles.panel} onSubmit={(event) => { event.preventDefault(); onReview(amount, source, outcome) }}>
+    <h2>{t('Sumber dana', 'Source of funds')}</h2>
+    <p>{t('Pilih penerimaan terkonfirmasi dan nominal yang ingin dialokasikan ke dompet simulasi.', 'Choose a confirmed receipt and the amount to allocate to the demo wallet.')}</p>
+    <label className={styles.field}>{t('Jenis penerimaan', 'Income source')}
+      <select value={source} onChange={(event) => setSource(event.target.value as IncomeSource)}>
+        {(Object.keys(sourceNames) as IncomeSource[]).map((item) => <option key={item} value={item}>{t(...sourceNames[item])}</option>)}
+      </select>
+    </label>
+    <div className={styles.fieldGrid}>
+      <MoneyField name={t('Nominal dana masuk', 'Funding amount')} value={amount} onChange={setAmount} min={1} />
+      <OutcomeField language={language} value={outcome} onChange={setOutcome} />
+    </div>
+    <button type="submit" className={styles.primary} disabled={!data.approvedPlan || busy}>{t('Tinjau pengisian dana', 'Review the funding')} <ArrowRight size={16} aria-hidden="true" /></button>
+  </form>
+}
+
+function Payments({ data, language, busy, onReview }: BaseProps & { busy: boolean; onReview: (bill: typeof bills[number], outcome: Outcome) => void }) {
+  const t = (id: string, en: string) => language === 'id' ? id : en
+  const [outcome, setOutcome] = useState<Outcome>('settled')
+  const { financials } = data
+  return <div className={styles.panel}>
+    <h2>{t('Tagihan simulasi', 'Simulated bills')}</h2>
+    <p>{t('Dana tersedia setelah buffer', 'Funds available after reserve')} <strong>{formatMoney(Math.max(0, financials.balance - financials.buffer), language)}</strong></p>
+    <OutcomeField language={language} value={outcome} onChange={setOutcome} />
+    <div className={styles.rows}>{bills.map((bill) => {
+      const paid = financials.paidBills.includes(bill.id)
+      const pending = data.events.some((event) => event.billId === bill.id && event.status === 'pending')
+      return <div key={bill.id} className={styles.row} role="group" aria-label={t(bill.idLabel, bill.enLabel)}>
+        <div className={styles.rowIcon}><ReceiptText size={19} aria-hidden="true" /></div>
+        <div className={styles.rowTitle}><strong>{t(bill.idLabel, bill.enLabel)}</strong><small>{t(bill.idDetail, bill.enDetail)}</small></div>
+        <strong>{formatMoney(bill.amount, language)}</strong>
+        {paid || pending
+          ? <span className={styles.tag}>{paid ? t('Lunas', 'Paid') : t('Tertunda', 'Pending')}</span>
+          : <button type="button" className={styles.secondary} disabled={!data.approvedPlan || busy} onClick={() => onReview(bill, outcome)}>{t('Bayar', 'Pay')}</button>}
+      </div>
+    })}</div>
+  </div>
+}
+
+function Progress({ value, label }: { value: number; label: string }) {
+  const percentage = Math.round(value * 100)
+  return <div className={styles.progressLine}>
+    <progress max={1} value={value} aria-label={label} />
+    <span>{percentage}%</span>
+  </div>
+}
+
+function Goal({ data, language, busy, onReview }: BaseProps & { busy: boolean; onReview: (amount: number, outcome: Outcome) => void }) {
+  const t = (id: string, en: string) => language === 'id' ? id : en
+  const money = (value: number) => formatMoney(value, language)
+  const [amount, setAmount] = useState(data.approvedPlan?.contribution || personas[data.owner].contribution)
+  const [outcome, setOutcome] = useState<Outcome>('settled')
+  const { financials } = data
+  function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); onReview(amount, outcome) }
+  return <form className={styles.panel} onSubmit={submit}>
+    <div className={styles.panelHeading}><h2>{t('Saldo tujuan dari setoran berhasil', 'Goal balance from settled contributions')}</h2><Target size={22} aria-hidden="true" /></div>
+    <div className={styles.goalValue}>{money(financials.saved)} <span>/ {money(financials.target)}</span></div>
+    <Progress value={financials.progress} label={t('Progres tujuan', 'Goal progress')} />
+    <div className={styles.estimate}>
+      <div><span>{t('Bisa disetor sekarang', 'Available to contribute')}</span><strong>{money(financials.executable.saving)}</strong></div>
+      <div><span>{t('Kekurangan likuiditas', 'Liquidity shortfall')}</span><strong>{money(financials.executable.shortfall)}</strong></div>
+    </div>
+    <div className={styles.fieldGrid}>
+      <MoneyField name={t('Nominal setoran', 'Contribution amount')} value={amount} min={1} onChange={setAmount} />
+      <OutcomeField language={language} value={outcome} onChange={setOutcome} />
+    </div>
+    <button type="submit" className={styles.primary} disabled={!data.approvedPlan || busy}>{t('Tinjau setoran', 'Review contribution')} <ArrowRight size={16} aria-hidden="true" /></button>
+  </form>
+}
+
+function History({ data, language, busy, onAdjust }: BaseProps & {
+  busy: boolean; onAdjust: (event: LedgerEvent, outcome: 'settled' | 'failed' | 'reversed') => void
+}) {
+  const t = (id: string, en: string) => language === 'id' ? id : en
+  const [selected, setSelected] = useState<string | null>(null)
+  return <div className={styles.panel}>
+    <h2>{t('Aktivitas dan kuitansi', 'Activity and receipts')}</h2>
+    {data.events.length === 0 && <p>{t('Kuitansi akan muncul setelah tindakan simulasi pertama.', 'Receipts appear after your first simulated action.')}</p>}
+    <div className={styles.rows}>{[...data.events].reverse().map((event) => {
+      const bill = bills.find(({ id }) => id === event.billId)
+      const Icon = event.status === 'pending' ? Clock3 : event.kind === 'fund' ? ArrowDownLeft : event.kind === 'save' ? Target : ArrowUpRight
+      const label = bill ? t(bill.idLabel, bill.enLabel) : t(...eventNames[event.kind])
+      const datetime = new Intl.DateTimeFormat(language === 'id' ? 'id-ID' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(event.createdAt))
+      return <div key={event.id} className={styles.receipt}>
+        <button type="button" className={styles.row} aria-expanded={selected === event.id} onClick={() => setSelected(selected === event.id ? null : event.id)}>
+          <div className={styles.rowIcon}><Icon size={19} aria-hidden="true" /></div>
+          <span className={styles.rowTitle}><strong>{label}</strong><small>{datetime}</small></span>
+          <strong>{formatMoney(event.amount, language)}</strong>
+          <span className={`${styles.tag} ${styles[event.status]}`}>{statuses[event.status][language === 'id' ? 0 : 1]}</span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+        {selected === event.id && <div className={styles.receiptDetail}>
+          <p>{t('Kuitansi demo', 'Demo receipt')} <code>{event.id.slice(0, 12)}</code></p>
+          {event.status === 'pending' && <div className={styles.actions}>
+            <button type="button" className={styles.secondary} disabled={busy} onClick={() => onAdjust(event, 'settled')}>{t('Simulasikan berhasil', 'Simulate settlement')}</button>
+            <button type="button" className={styles.secondary} disabled={busy} onClick={() => onAdjust(event, 'failed')}>{t('Simulasikan gagal', 'Simulate failure')}</button>
+          </div>}
+          {event.status === 'settled' && <button type="button" className={styles.secondary} disabled={busy} onClick={() => onAdjust(event, 'reversed')}>{t('Simulasikan pembalikan', 'Simulate reversal')} <ArrowDownRight size={16} aria-hidden="true" /></button>}
+        </div>}
+      </div>
+    })}</div>
+  </div>
+}
+
+function ConfirmationDialog({ confirmation, language, busy, error, onClose, onConfirm }: {
+  confirmation: Confirm; language: Locale; busy: boolean; error: string; onClose: () => void; onConfirm: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  const t = (id: string, en: string) => language === 'id' ? id : en
+  useEffect(() => {
+    const dialog = ref.current
+    dialog?.showModal()
+    return () => { dialog?.close() }
+  }, [])
+  return <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); if (!busy) onClose() }}>
+    <div className={styles.panelHeading}>
+      <div className={styles.goalIcon}><Banknote size={22} aria-hidden="true" /></div>
+      <button type="button" className={styles.iconButton} disabled={busy} onClick={onClose} aria-label={t('Tutup', 'Close')}><X size={20} aria-hidden="true" /></button>
+    </div>
+    <h2 id={titleId}>{confirmation.title}</h2>
+    <p>{confirmation.description}</p>
+    {error && <p role="alert" className={styles.alert}>{error}</p>}
+    <div className={styles.actions}>
+      <button type="button" className={styles.secondary} onClick={onClose} disabled={busy} autoFocus>{t('Batal', 'Cancel')}</button>
+      <button type="button" className={styles.primary} onClick={onConfirm} disabled={busy}>
+        {busy ? t('Memproses…', 'Processing…') : t('Konfirmasi simulasi', 'Confirm simulation')}
+      </button>
+    </div>
+  </dialog>
+}

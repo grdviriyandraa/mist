@@ -1,0 +1,485 @@
+.experience {
+  --game-ink: #192f48;
+  --game-muted: #52677c;
+  --game-line: #dbe4e9;
+  --game-primary: #1763a3;
+  --game-mint: #edf6f1;
+  color: var(--game-ink);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(248px, 300px);
+  align-items: start;
+  gap: 18px;
+}
+
+.main {
+  border: 1px solid var(--game-line);
+  border-radius: 24px;
+  overflow: hidden;
+  min-width: 0;
+  background: #fff;
+}
+
+.stage {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 46% 28%, #f6fcf3, transparent 67%),
+    linear-gradient(155deg, #d5e7d8, #e8eee4 63%, #cbded9);
+  isolation: isolate;
+}
+
+.room {
+  background:
+    radial-gradient(ellipse at 50% 36%, #fcfbf4, transparent 65%),
+    linear-gradient(155deg, #e5eced, #d5e5e7 63%, #cbdcdf);
+}
+
+.sceneTitle {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 13px;
+  background: #fff;
+  box-shadow: 0 2px 6px #1f4b4c12;
+  border-radius: 999px;
+  font-size: .8rem;
+  font-weight: 750;
+  pointer-events: none;
+}
+
+.signal {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #357b62;
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1100 / 670;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.canvas.pan {
+  cursor: grab;
+}
+
+.canvas.pan:active {
+  cursor: grabbing;
+}
+
+.experience :is(button, select, input, canvas):focus-visible {
+  outline: 2px solid #1269a5;
+  outline-offset: 2px;
+}
+
+.canvas:focus-visible {
+  outline-offset: -3px !important;
+}
+
+.zoom {
+  position: absolute;
+  right: 13px;
+  bottom: 13px;
+  display: flex;
+  box-shadow: 0 3px 8px #163e4c20;
+  border: 1px solid #fff;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.zoom button {
+  color: var(--game-ink);
+  background: #fafdfd;
+  border: 0;
+  width: 44px;
+  min-height: 43px;
+  font-size: 1.15rem;
+  cursor: pointer;
+}
+
+.zoom button + button {
+  border-inline-start: 1px solid var(--game-line);
+}
+
+.zoom button[aria-pressed="true"], .zoom button:hover {
+  background: #e7f2fc;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-top: 1px solid var(--game-line);
+}
+
+.actionGroup, .arrows, .edits, .cells, .swatches {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.avatarLabel {
+  font-size: .78rem;
+  font-weight: 750;
+  color: var(--game-muted);
+}
+
+.experience select {
+  min-height: 39px;
+  padding: 0 8px;
+  border: 1px solid var(--game-line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--game-ink);
+  font: inherit;
+  font-size: .84rem;
+}
+
+.experience button {
+  font-family: inherit;
+}
+
+.secondary {
+  padding: 7px 10px;
+  min-height: 40px;
+  border: 1px solid var(--game-line);
+  border-radius: 9px;
+  color: var(--game-ink);
+  background: #fff;
+  font-weight: 700;
+  font-size: .76rem;
+  cursor: pointer;
+}
+
+.secondary:hover, .secondary[aria-pressed="true"] {
+  border-color: #84accb;
+  color: var(--game-primary);
+  background: #eff8ff;
+}
+
+.secondary:disabled {
+  color: #758394;
+  background: #f5f7f7;
+  cursor: default;
+}
+
+.arrows .secondary {
+  width: 41px;
+  padding-inline: 0;
+  font-size: 1rem;
+}
+
+.notice {
+  background: #fafcfc;
+  border-top: 1px solid #e9eff2;
+  color: var(--game-muted);
+  padding: 8px 14px;
+  min-height: 35px;
+  font-size: .76rem;
+  line-height: 1.35;
+}
+
+.panel {
+  background: #fff;
+  border: 1px solid var(--game-line);
+  border-radius: 24px;
+  padding: 17px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panel h2 {
+  font-size: 1rem;
+  font-weight: 780;
+  margin: 0;
+  letter-spacing: -.025em;
+}
+
+.poiList {
+  display: grid;
+  gap: 6px;
+}
+
+.poi {
+  align-items: center;
+  text-align: left;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  background: #fff;
+  color: var(--game-ink);
+  border: 1px solid var(--game-line);
+  border-radius: 10px;
+  padding: 7px;
+  cursor: pointer;
+  min-height: 44px;
+  font-size: .79rem;
+  font-weight: 700;
+}
+
+.poi:hover, .poi[aria-pressed="true"] {
+  border-color: #a7c6dd;
+  background: #eef6fd;
+}
+
+.poiArrow {
+  color: var(--game-primary);
+}
+
+.pin {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  color: #fff;
+  border-radius: 50%;
+  font-size: .72rem;
+  font-weight: 850;
+}
+
+.dialogue {
+  background: #f0f5f8;
+  border-radius: 13px;
+  padding: 11px;
+  font-size: .78rem;
+  line-height: 1.5;
+}
+
+.dialogue p {
+  color: var(--game-muted);
+  margin: 4px 0 0;
+}
+
+.dialogue .secondary {
+  margin-top: 7px;
+}
+
+.scenario {
+  padding: 0;
+  margin: 10px 0 0;
+  min-width: 0;
+  border: 0;
+}
+
+.scenario legend {
+  font-weight: 750;
+  margin-bottom: 5px;
+}
+
+.scenarioCard {
+  background: #fff;
+  border: 1px solid var(--game-line);
+  border-radius: 8px;
+  padding: 7px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  margin-bottom: 4px;
+}
+
+.scenarioCard input {
+  margin: 0;
+  accent-color: var(--game-primary);
+}
+
+.scenarioCard small {
+  color: var(--game-muted);
+  display: block;
+}
+
+.primary {
+  align-items: center;
+  background: var(--game-primary);
+  border: 1px solid var(--game-primary);
+  border-radius: 10px;
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  font-size: .84rem;
+  min-height: 44px;
+  font-weight: 780;
+  justify-content: space-between;
+  padding: 9px 12px;
+  text-align: left;
+}
+
+.primary:hover {
+  background: #124d7f;
+}
+
+.roomSummary, .estimate {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 7px;
+  align-items: center;
+  padding: 10px;
+  border-radius: 11px;
+  background: #edf6f1;
+  font-size: .78rem;
+}
+
+.roomSummary strong {
+  color: #28664d;
+  font-size: .95rem;
+}
+
+.roomSummary progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 7px;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #d8e6de;
+  accent-color: #357b62;
+}
+
+.roomSummary progress::-webkit-progress-bar {
+  background: #d8e6de;
+}
+
+.roomSummary progress::-webkit-progress-value {
+  background: #357b62;
+}
+
+.furniture {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.furniture button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 54px;
+  gap: 2px;
+  font-size: .65rem;
+  font-weight: 740;
+  color: var(--game-ink);
+  border: 1px solid var(--game-line);
+  border-radius: 8px;
+  background: #f7faf9;
+  padding: 4px 2px;
+  cursor: grab;
+}
+
+.furniture button:hover, .furniture button[aria-pressed="true"] {
+  border-color: #a7c6dd;
+  background: #eef6fd;
+}
+
+.furniture button span {
+  line-height: 1;
+  font-size: 1.3rem;
+  text-shadow: 0 1px #616e7850;
+}
+
+.inspector {
+  display: grid;
+  gap: 8px;
+}
+
+.itemSelect, .cells label {
+  display: grid;
+  gap: 4px;
+  color: var(--game-muted);
+  font-size: .72rem;
+  font-weight: 750;
+}
+
+.cells {
+  align-items: end;
+}
+
+.swatches button {
+  width: 31px;
+  height: 31px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #abb8c1;
+  cursor: pointer;
+}
+
+.swatches button:hover, .swatches button[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--game-primary);
+}
+
+.estimate {
+  background: #f0f5f8;
+}
+
+@media (max-width: 850px) {
+  .experience {
+    grid-template-columns: minmax(0, 1fr) minmax(205px, 235px);
+    gap: 11px;
+  }
+
+  .panel {
+    padding: 13px;
+  }
+
+  .zoom button {
+    width: 39px;
+    min-height: 39px;
+  }
+}
+
+@media (max-width: 650px) {
+  .experience {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .main, .panel {
+    border-radius: 16px;
+  }
+
+  .sceneTitle {
+    top: 7px;
+    left: 8px;
+    padding: 5px 9px;
+    font-size: .69rem;
+  }
+
+  .zoom {
+    right: 7px;
+    bottom: 7px;
+  }
+
+  .toolbar {
+    padding: 7px;
+  }
+
+  .experience :is(select, .secondary, .zoom button) {
+    min-height: 44px;
+  }
+
+  .arrows .secondary, .zoom button, .swatches button {
+    width: 44px;
+  }
+
+  .swatches button {
+    height: 44px;
+  }
+
+  .actionGroup, .arrows, .edits, .cells, .swatches {
+    gap: 5px;
+  }
+}
