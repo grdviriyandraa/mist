@@ -99,6 +99,12 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .room-together > summary svg { vertical-align: middle; margin-inline: 4px 8px; }
 .room-templates { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .room-templates [aria-current] { background: var(--moss); border-color: #a0b9a5; }
+.campus-sessions { display: grid; gap: 8px; padding: 0; margin: 12px 0 16px; border: 0; min-inline-size: 0; max-width: 36rem; }
+.campus-sessions legend { margin: 0 0 8px; font-weight: 750; }
+.campus-sessions label { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid #c9d6ce; border-radius: 10px; cursor: pointer; }
+.campus-sessions label:has(input:checked) { background: var(--moss); border-color: #a0b9a5; }
+.campus-sessions input { margin-top: 4px; accent-color: #216045; }
+.campus-sessions small { display: block; margin-top: 2px; color: #455950; }
 .quest-journal { margin-top: 20px; }
 .quest-next { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
 .quest-next p { margin-bottom: 0; }

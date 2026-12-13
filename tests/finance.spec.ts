@@ -72,6 +72,16 @@ test('concurrent retries affect only one server ledger', async ({ request, brows
     expect(await result.json()).toMatchObject({ financials: { balance: 2_600_000, funded: 2_000_000 }, events: [{ kind: 'fund', status: 'settled' }] })
   }
 
+  const split = { key: 'concurrent-test-split', type: 'pay', billId: 'split', outcome: 'settled' }
+  const paid = await Promise.all([request.post(endpoint, { data: split }), request.post(endpoint, { data: split })])
+  for (const result of paid) {
+    expect(result.ok()).toBeTruthy()
+    expect(await result.json()).toMatchObject({
+      financials: { balance: 2_200_000, outstanding: 1_500_000, paidBills: ['split'] },
+      events: [{ kind: 'fund' }, { kind: 'pay', billId: 'split', status: 'settled', amount: 400_000 }],
+    })
+  }
+
   const otherVisitor = await browser.newContext({ baseURL })
   try {
     expect(await (await otherVisitor.request.get(endpoint)).json()).toMatchObject({ financials: { balance: 600_000, funded: 0 }, events: [] })

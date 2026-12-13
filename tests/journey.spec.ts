@@ -1,5 +1,35 @@
 import { expect, test } from "@playwright/test";
 
+test("commuter, campus and employer campaigns retain their entry points", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto("/discover/commuter", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("img", { name: "QR checkpoint stasiun" })).toBeVisible();
+  const qr = await page.request.get("/api/checkpoint");
+  expect(qr.ok()).toBeTruthy();
+  expect(qr.headers()["content-type"]).toContain("image/png");
+  await page.getByRole("link", { name: "Mulai skenario" }).click();
+  await expect(page.getByRole("link", { name: "Gaji pertama." })).toBeVisible();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("link", { name: "Gaji pertama." })).toBeVisible();
+
+  await page.goto("/discover", { waitUntil: "domcontentloaded" });
+  await page.getByRole("link", { name: /Kampus & komunitas/ }).click();
+  await page.getByRole("radio", { name: /Kelas anggaran alumni/ }).check();
+  await expect(page.getByText("Gunakan biaya hunian dari kota untuk menyusun anggaran pertama.")).toBeVisible();
+  await page.getByRole("link", { name: "Mulai skenario" }).click();
+  await expect(page.getByRole("link", { name: "Kelas anggaran alumni." })).toBeVisible();
+  await page.getByRole("link", { name: "Kelas anggaran alumni." }).click();
+  await expect(page.getByRole("radio", { name: /Kelas anggaran alumni/ })).toBeChecked();
+
+  await page.goto("/discover/employer", { waitUntil: "domcontentloaded" });
+  await expect(page.getByText(/undangan HR simulasi/i)).toBeVisible();
+  await page.getByRole("link", { name: "Mulai skenario" }).click();
+  await expect(page).toHaveURL(/\/app\/onboarding$/);
+  await expect(page.getByRole("heading", { name: "Tujuan demo Raka" })).toBeVisible();
+  await page.getByRole("button", { name: "Langsung ke rencana" }).click();
+  await expect(page.getByRole("heading", { name: "Rancang alokasi bulanan" })).toBeVisible();
+});
+
 test("landing and sharing work at mobile viewport", async ({ page, browser, baseURL }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");

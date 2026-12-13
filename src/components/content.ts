@@ -14,6 +14,19 @@ export const campaigns = {
   employer: { label: ["Program gaji pertama", "First salary programme"], text: ["Buka undangan HR simulasi dan tentukan dana yang ingin kamu sisihkan.", "Open a simulated HR invitation and decide how much to set aside."], persona: "raka" },
 } as const satisfies Record<string, { label: Translation; text: Translation; persona: Persona }>;
 
+export const campusSessions = {
+  housing: {
+    label: ["Klinik kos mahasiswa", "Student housing clinic"],
+    text: ["Bandingkan sewa kos dan waktu tempuh sebelum memilih hunian.", "Compare rent and travel time before choosing a room."],
+  },
+  alumni: {
+    label: ["Kelas anggaran alumni", "Alumni budget workshop"],
+    text: ["Gunakan biaya hunian dari kota untuk menyusun anggaran pertama.", "Use housing estimates from town to build a first budget."],
+  },
+} as const satisfies Record<string, { label: Translation; text: Translation }>;
+
+export type CampusSession = keyof typeof campusSessions;
+
 export const personas = {
   raka: { name: "Raka", initials: "R", description: ["Pekerja baru", "First jobber"], campaign: "commuter" },
   naya: { name: "Naya", initials: "N", description: ["Together Mode", "Together Mode"], campaign: "together" },

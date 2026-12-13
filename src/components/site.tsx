@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Building2, Compass, Globe2, Home, Landmark, MapPin, Menu, Share2, X } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { campaigns, isCampaign, isPersona, personas, playbooks, translate, type Language, type Persona } from "./content";
+import { campaigns, campusSessions, isCampaign, isPersona, personas, playbooks, translate, type CampusSession, type Language, type Persona } from "./content";
 import type { FinanceSnapshot } from "@/features/finance/store";
 import type { LifeMode } from "@/features/journey/quests";
 import type { RoomTemplate } from "@/game/world";
@@ -54,6 +54,8 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
   const scenario = scenarioPref === "kos" || scenarioPref === "apartment" ? scenarioPref : undefined;
   const campaignId = usePreference("mylab-campaign", "");
   const campaign = isCampaign(campaignId) && campaigns[campaignId].persona === persona ? campaigns[campaignId] : undefined;
+  const campusSession = usePreference("mylab-campus-session", "");
+  const campus = campaignId === "campus" && (campusSession === "housing" || campusSession === "alumni") ? campusSessions[campusSession] : undefined;
   const [area, view, detail] = path;
   const defaultTemplate: RoomTemplate = persona === "dimas" ? "workspace" : scenario === "apartment" ? "apartment" : "kos";
   const template = view === "build" && (detail === "workspace" || detail === "kos" || detail === "apartment") ? detail : defaultTemplate;
@@ -163,7 +165,7 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
         <PageHeading language={language} title={["Jelajahi kota", "Explore town"]} description={["Dari stasiun komuter, temukan hunian yang cocok dengan rencanamu.", "Start at the station and find a place that fits your plans."]}>
           <Link className="button secondary" href="/lab/quests"><BookOpen size={16} /> {t(["Jurnal quest", "Quest journal"])}</Link>
         </PageHeading>
-        {guides && <div className="guide"><Compass size={18} /><span>{campaign && <Link href={"/discover/" + campaignId}>{t(campaign.label)}. </Link>}{t(["Temui pemandu, bandingkan hunian, lalu masuk ke kamar.", "Meet the guide, compare homes, then enter the room."])}</span><button onClick={() => savePreference("mylab-guided", "0")} aria-label={t(["Tutup panduan", "Dismiss guide"])}><X size={16} /></button></div>}
+        {guides && <div className="guide"><Compass size={18} /><span>{campaign && <Link href={"/discover/" + campaignId}>{t(campus?.label ?? campaign.label)}. </Link>}{t(campus?.text ?? ["Temui pemandu, bandingkan hunian, lalu masuk ke kamar.", "Meet the guide, compare homes, then enter the room."])}</span><button onClick={() => savePreference("mylab-guided", "0")} aria-label={t(["Tutup panduan", "Dismiss guide"])}><X size={16} /></button></div>}
         <Game mode="city" language={language} storageKey={persona + "-" + roomReset} onEnterRoom={enterRoom} onOpenBank={openBank} onOpenPayments={openPayments} progress={progress * 100} onSaveScenario={(id) => savePreference("mylab-scenario-" + persona, id)} />
       </>}
       {area === "app" && view === "continuity" && <Journey language={language} persona={persona} finance={finance} financialStatus={financialStatus} refresh={() => refreshFinance((value) => value + 1)} continuity />}
@@ -230,6 +232,9 @@ export function PageHeading({ language, title, description, children, back }: { 
 
 function Discover({ language, campaignId, choose }: { language: Language; campaignId?: string; choose: (persona: Persona, guided: boolean) => void }) {
   const t = (words: readonly [string, string]) => translate(language, words);
+  const priorSession = usePreference("mylab-campus-session", "");
+  const [selectedSession, setSelectedSession] = useState<CampusSession>();
+  const campusSession = selectedSession ?? (priorSession === "alumni" ? "alumni" : "housing");
   const campaign = campaignId && isCampaign(campaignId) ? campaigns[campaignId] : null;
   if (!campaign) return <>
     <PageHeading language={language} title={["Pilih kampanye", "Browse campaigns"]} />
@@ -241,9 +246,19 @@ function Discover({ language, campaignId, choose }: { language: Language; campai
     <section className="panel campaign-detail">
       <div>
         <h2>{t(["Mulai sebagai", "Start as"])} {personas[campaign.persona].name}</h2><p>{t(personas[campaign.persona].description)}</p>
+        {campaignId === "campus" && <fieldset className="campus-sessions">
+          <legend>{t(["Pilih acara demo", "Choose a demo event"])}</legend>
+          {(Object.keys(campusSessions) as CampusSession[]).map((choice) => (
+            <label key={choice}><input type="radio" name="campus-session" value={choice} checked={campusSession === choice}
+              onChange={() => setSelectedSession(choice)} />
+              <span><strong>{t(campusSessions[choice].label)}</strong><small>{t(campusSessions[choice].text)}</small></span>
+            </label>
+          ))}
+        </fieldset>}
         <Link className="button primary" href={destination} onClick={() => {
           choose(campaign.persona, true);
           savePreference("mylab-campaign", campaignId ?? "commuter");
+          if (campaignId === "campus") savePreference("mylab-campus-session", campusSession);
           if (campaignId === "together") savePreference("mylab-lifecycle-" + campaign.persona, "together");
         }}>{t(["Mulai skenario", "Start scenario"])} <ArrowRight size={16} /></Link>
       </div>
