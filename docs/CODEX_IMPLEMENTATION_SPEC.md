@@ -1,10 +1,10 @@
 # Rencana implementasi balé My Lab untuk GPT 6.2 Sol
 
-**MIST × BTN · Revisi 3 · 13 Desember 2026 · Status produk: direncanakan**
+**MIST × BTN · Revisi 3 · 13 Desember 2026**
 
 Tujuan demo kompetisi ini adalah memperlihatkan hubungan antara sebuah keputusan hidup dan hasil finansialnya. Juri dapat berjalan dari stasiun ke hunian, menata kamar, menyetujui rencana, lalu melihat progres kamar berubah setelah setoran tabungan simulasi berhasil. Pasangan dapat mengerjakan desain yang sama dari dua perangkat dengan akun dan persetujuan finansial masing-masing.
 
-**Perubahan dari handoff v2.** Repo tujuan sudah tersedia di `grdviriyandraa/mist`, cabang `main`. Astra menangani perencanaan. GPT 6.2 Sol akan memimpin implementasi setelah pemilik memulai tahap itu. Dokumen ini menetapkan tugas, dependensi, batas kepemilikan dan bukti yang perlu dihasilkan. Seluruh paket fitur masih berstatus **planned**. Dua lampiran tim menjadi sumber perencanaan dan disimpan di luar repo publik.
+**Perubahan dari handoff v2.** Repo tujuan tersedia di `grdviriyandraa/mist`. Astra menangani perencanaan dan GPT 6.2 Sol memimpin implementasi. Dokumen ini menetapkan tugas, dependensi, batas kepemilikan, dan bukti yang perlu dihasilkan. Dua lampiran tim menjadi sumber perencanaan dan disimpan di luar repo publik. [Status implementasi dan bukti pengujian](RELEASE_HANDOFF.md)
 
 ## 1. Perjalanan yang harus bisa dimainkan
 
