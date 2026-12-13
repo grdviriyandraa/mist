@@ -31,6 +31,7 @@ const schema = `
     session_id TEXT NOT NULL
   );
 `
+const sessionStateQuery = 'SELECT state FROM mist_finance_sessions WHERE session_id=$1 AND persona=$2'
 
 function localDatabase() {
   if (localDb) return localDb
@@ -43,9 +44,28 @@ function localDatabase() {
   return localDb
 }
 
+async function prepareOnlineSchema(db: Pool) {
+  const connection = await db.connect()
+  try {
+    await connection.query('BEGIN')
+    await connection.query('SELECT pg_advisory_xact_lock($1::bigint)', [78_022_302])
+    await connection.query(schema)
+    await connection.query(`
+      ALTER TABLE mist_finance_sessions ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE mist_finance_projections ENABLE ROW LEVEL SECURITY;
+    `)
+    await connection.query('COMMIT')
+  } catch (error) {
+    await connection.query('ROLLBACK')
+    throw error
+  } finally {
+    connection.release()
+  }
+}
+
 async function onlineDatabase(connectionString: string) {
   onlineDb ??= new Pool({ connectionString, max: 4, connectionTimeoutMillis: 5000 })
-  onlineSchema ??= onlineDb.query(schema).then(() => undefined).catch((error) => {
+  onlineSchema ??= prepareOnlineSchema(onlineDb).catch((error) => {
     onlineSchema = undefined
     throw error
   })
@@ -55,6 +75,10 @@ async function onlineDatabase(connectionString: string) {
 
 async function operate(sessionId: string, persona: Persona, payload?: unknown) {
   const operation = payload === undefined ? null : parseOperation(payload)
+  if (!operation) {
+    const current = await readStoredState(sessionStateQuery, sessionId, persona)
+    if (current) return current
+  }
   const transform = (state: FinanceState) => operation
     ? applyOperation(state, operation, randomUUID(), new Date().toISOString())
     : state
@@ -70,7 +94,7 @@ async function operate(sessionId: string, persona: Persona, payload?: unknown) {
         [sessionId, persona, JSON.stringify(createState())],
       )
       const result = await connection.query<{ state: string }>(
-        'SELECT state FROM mist_finance_sessions WHERE session_id=$1 AND persona=$2 FOR UPDATE',
+        sessionStateQuery + ' FOR UPDATE',
         [sessionId, persona],
       )
       const state = JSON.parse(result.rows[0].state) as FinanceState
@@ -105,18 +129,23 @@ async function operate(sessionId: string, persona: Persona, payload?: unknown) {
   }
 }
 
-async function readProgress(sql: string, identity: string, persona: Persona) {
+async function readStoredState(sql: string, identity: string, persona: Persona) {
   const row = process.env.DATABASE_URL
     ? (await onlineDatabase(process.env.DATABASE_URL)).query<{ state: string }>(sql, [identity, persona]).then((result) => result.rows[0])
     : localDatabase().prepare(sql.replace('$1', '?').replace('$2', '?')).get(identity, persona)
   const result = await row
-  if (!result) return null
-  const { saved, target } = project(JSON.parse(String(result.state)) as FinanceState)
+  return result ? JSON.parse(String(result.state)) as FinanceState : null
+}
+
+async function readProgress(sql: string, identity: string, persona: Persona) {
+  const state = await readStoredState(sql, identity, persona)
+  if (!state) return null
+  const { saved, target } = project(state)
   return { saved, target }
 }
 
 export function readFinanceProgress(sessionId: string, persona: Persona) {
-  return readProgress('SELECT state FROM mist_finance_sessions WHERE session_id=$1 AND persona=$2', sessionId, persona)
+  return readProgress(sessionStateQuery, sessionId, persona)
 }
 
 export function financeProjectionId(sessionId: string) {

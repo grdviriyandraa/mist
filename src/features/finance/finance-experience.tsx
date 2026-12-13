@@ -7,8 +7,9 @@ import {
   ArrowDownLeft, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, Banknote, Check,
   ChevronRight, CircleAlert, Clock3, Compass, House, ListChecks, Plus, ReceiptText, ShieldCheck, Sparkles, Target, Wallet, X,
 } from 'lucide-react'
-import { bills, capacity, matchBlend, personas, suitableProduct } from './model'
-import type { EventKind, FinanceOperation, IncomeSource, LedgerEvent, Outcome, Persona, Plan, ProductChoice, ProductId, Style } from './model'
+import { scenarios } from '@/game/world'
+import { allocateGoalPreview, bills, capacity, demoRent, matchBlend, personas, suitableProduct } from './model'
+import type { EventKind, FinanceOperation, GoalPriority, IncomeSource, LedgerEvent, Outcome, Persona, Plan, ProductChoice, ProductId, Style } from './model'
 import type { FinanceSnapshot } from './store'
 import styles from './finance.module.css'
 
@@ -22,6 +23,7 @@ interface Props {
   onProgress?: (progress: number) => void
   initialView?: string
   mode?: Persona
+  scenario?: keyof typeof scenarios
 }
 
 const allViews: View[] = ['onboarding', 'workspace', 'blend', 'plan', 'fund', 'payments', 'goals']
@@ -97,7 +99,7 @@ async function requestFinance(persona: Persona, options?: RequestInit): Promise<
 
 type Confirm = { operation: FinanceOperation; title: string; description: string }
 
-export default function FinanceExperience({ language, onOpenLab, onProgress, initialView, mode = 'raka' }: Props) {
+export default function FinanceExperience({ language, onOpenLab, onProgress, initialView, mode = 'raka', scenario }: Props) {
   const [navigation, setNavigation] = useState<{ preset?: string; view: View }>(() => ({ preset: initialView, view: normalizeView(initialView) }))
   const view = navigation.preset === initialView ? navigation.view : normalizeView(initialView)
   const [snapshot, setSnapshot] = useState<FinanceSnapshot | null>(null)
@@ -236,7 +238,7 @@ export default function FinanceExperience({ language, onOpenLab, onProgress, ini
             <Blend language={language} current={data.blend} busy={busy} onChoose={(style) => void commit({ type: 'blend', style }, 'plan')} />
           )}
           {view === 'plan' && (
-            <PlanPanel key={data.plan.version} data={data} language={language} busy={busy} onApprove={(plan) => review(
+            <PlanPanel key={data.plan.version} data={data} language={language} busy={busy} scenario={scenario} onApprove={(plan) => review(
               { type: 'approve', expectedVersion: data.plan.version, plan },
               t('Setujui rencana simulasi?', 'Approve this simulated plan?'),
               t(`Targetmu ${money(plan.target)} dengan buffer ${money(plan.buffer)}.`, `Your target is ${money(plan.target)} with a ${money(plan.buffer)} reserve.`),
@@ -386,7 +388,7 @@ function MoneyField({ name, value, onChange, min = 0 }: { name: string; value: n
   return <label className={styles.field}>{name}<span><span>Rp</span><input type="number" inputMode="numeric" min={min} max={100_000_000_000} step={1} required value={value} onChange={(event) => onChange(Number(event.target.value))} /></span></label>
 }
 
-function PlanPanel({ data, language, busy, onApprove }: BaseProps & { busy: boolean; onApprove: (plan: Draft) => void }) {
+function PlanPanel({ data, language, busy, scenario, onApprove }: BaseProps & { busy: boolean; scenario: Props['scenario']; onApprove: (plan: Draft) => void }) {
   const t = (id: string, en: string) => language === 'id' ? id : en
   const money = (value: number) => formatMoney(value, language)
   const [draft, setDraft] = useState<Draft>({
@@ -395,6 +397,9 @@ function PlanPanel({ data, language, busy, onApprove }: BaseProps & { busy: bool
   })
   const plan = capacity(draft.income, draft.expenses, 0, draft.buffer, draft.contribution)
   const [costs, setCosts] = useState({ current: 3_800_000, future: 4_500_000 })
+  const commute = scenario ? scenarios[scenario] : null
+  const scenarioExpense = commute ? personas[data.owner].expenses - demoRent + commute.rent : null
+  const [appliedScenario, setAppliedScenario] = useState<Props['scenario']>()
   const creator = data.owner === 'dimas'
   const gap = Math.max(0, costs.future - costs.current)
   const headroom = Math.max(0, draft.income - draft.expenses - draft.buffer)
@@ -408,7 +413,7 @@ function PlanPanel({ data, language, busy, onApprove }: BaseProps & { busy: bool
     ['contribution', t('Kontribusi yang diinginkan', 'Desired contribution')],
     ['target', t('Target tujuan', 'Goal target'), 1],
   ]
-  return <form className={styles.panel} onSubmit={(event) => { event.preventDefault(); onApprove(draft) }}>
+  return <><form className={styles.panel} onSubmit={(event) => { event.preventDefault(); onApprove(draft) }}>
     <div className={styles.panelHeading}><h2>{t('Anggaran untuk satu bulan', 'One-month budget')}</h2>
       {data.approvedPlan && <span className={styles.tag}>{t('Disetujui', 'Approved')} v{data.approvedPlan.version}</span>}
     </div>
@@ -421,8 +426,27 @@ function PlanPanel({ data, language, busy, onApprove }: BaseProps & { busy: bool
       </div>
     </div>}
     <div className={styles.fieldGrid}>
-      {fields.map(([key, label, min]) => <MoneyField key={key} name={label} value={draft[key]} min={min} onChange={(value) => setDraft((previous) => ({ ...previous, [key]: value }))} />)}
+      {fields.map(([key, label, min]) => <MoneyField key={key} name={label} value={draft[key]} min={min} onChange={(value) => {
+        if (key === 'expenses') setAppliedScenario(undefined)
+        setDraft((previous) => ({ ...previous, [key]: value }))
+      }} />)}
     </div>
+    {commute && scenarioExpense !== null && <div className={styles.forecast}>
+      <House size={19} aria-hidden="true" />
+      <div>
+        <strong>{t('Estimasi hunian dari Lab', 'Housing estimate from the Lab')}</strong>
+        <p>{t(commute.id, commute.en)} · {money(commute.rent)} {t('per bulan', 'per month')} · {commute.commute} {t('menit perjalanan', 'minutes of commute')}</p>
+        <p>{t(
+          `Isi kebutuhan dan tagihan pada rancangan dengan ${money(scenarioExpense)}. Tagihan sewa simulasi tetap ${money(demoRent)}.`,
+          `Use ${money(scenarioExpense)} for essentials and obligations in this draft. The simulated rent bill stays at ${money(demoRent)}.`,
+        )}</p>
+        <button type="button" className={styles.secondary} onClick={() => {
+          setDraft((previous) => ({ ...previous, expenses: scenarioExpense }))
+          setAppliedScenario(scenario)
+        }}>{t('Gunakan estimasi hunian', 'Use housing estimate')}</button>
+        {appliedScenario === scenario && <p role="status">{t('Estimasi diterapkan ke rancangan anggaran.', 'Estimate applied to the budget draft.')}</p>}
+      </div>
+    </div>}
     {creator && <button type="button" className={styles.secondary}
       onClick={() => setDraft((previous) => ({ ...previous, income: 4_200_000 }))}>
       {t('Uji proyeksi turun ke Rp4.200.000', 'Try a lower Rp4,200,000 projection')}
@@ -438,7 +462,36 @@ function PlanPanel({ data, language, busy, onApprove }: BaseProps & { busy: bool
     </div>
     <p>{t('Selisih biaya', 'Monthly increase')} <strong>{money(gap)}</strong> · {t('Setoran latihan yang layak', 'Affordable rehearsal')} <strong>{money(rehearsal)}</strong></p>
     <button type="submit" className={styles.primary} disabled={busy}>{t('Tinjau persetujuan', 'Review approval')} <ArrowRight size={16} aria-hidden="true" /></button>
-  </form>
+  </form><MultiGoalPreview language={language} feasible={plan.saving} contribution={data.plan.contribution} /></>
+}
+
+function MultiGoalPreview({ language, feasible, contribution }: { language: Locale; feasible: number; contribution: number }) {
+  const t = (id: string, en: string) => language === 'id' ? id : en
+  const money = (value: number) => formatMoney(value, language)
+  const titleId = useId()
+  const [priority, setPriority] = useState<GoalPriority>('primary')
+  const [desired, setDesired] = useState({ primary: contribution, secondary: 250_000 })
+  const { allocations, unallocated } = allocateGoalPreview(feasible, desired, priority)
+  return <section className={styles.panel} aria-labelledby={titleId}>
+    <h2 id={titleId}>{t('Pratinjau alokasi dua tujuan', 'Two-goal allocation preview')}</h2>
+    <p>{t('Coba membagi kontribusi layak dari anggaran. Alokasi ini berupa pratinjau.', 'Try splitting the contribution available in your budget. This allocation is a preview.')}</p>
+    <label className={styles.field}>{t('Dahulukan tujuan', 'Prioritize a goal')}
+      <select value={priority} onChange={(event) => setPriority(event.target.value === 'secondary' ? 'secondary' : 'primary')}>
+        <option value="primary">{t('Tujuan utama', 'Primary goal')}</option>
+        <option value="secondary">{t('Tujuan kedua', 'Second goal')}</option>
+      </select>
+    </label>
+    <div className={styles.fieldGrid}>
+      <MoneyField name={t('Setoran yang diinginkan untuk tujuan utama', 'Desired primary goal contribution')} value={desired.primary} onChange={(primary) => setDesired((previous) => ({ ...previous, primary }))} />
+      <MoneyField name={t('Setoran yang diinginkan untuk tujuan kedua', 'Desired second goal contribution')} value={desired.secondary} onChange={(secondary) => setDesired((previous) => ({ ...previous, secondary }))} />
+    </div>
+    <dl className={styles.allocations} aria-live="polite" aria-atomic="true">
+      <div><dt>{t('Alokasi tujuan utama', 'Primary goal allocation')}</dt><dd>{money(allocations.primary)}</dd></div>
+      <div><dt>{t('Alokasi tujuan kedua', 'Second goal allocation')}</dt><dd>{money(allocations.secondary)}</dd></div>
+      <div><dt>{t('Kapasitas tersisa', 'Remaining capacity')}</dt><dd>{money(unallocated)}</dd></div>
+    </dl>
+    {feasible <= 0 && <p>{t('Kapasitas kontribusi saat ini Rp0.', 'Current contribution capacity is Rp0.')}</p>}
+  </section>
 }
 
 function OutcomeField({ language, value, onChange }: { language: Locale; value: Outcome; onChange: (value: Outcome) => void }) {

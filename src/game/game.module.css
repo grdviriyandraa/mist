@@ -272,8 +272,39 @@
   margin: 4px 0 0;
 }
 
+.dialogue h3, .dialogue h4 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 780;
+}
+
+.dialogue :is(h3, h4):focus-visible {
+  outline: 2px solid #1269a5;
+  outline-offset: 3px;
+}
+
+.dialogueActions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
 .dialogue .secondary {
-  margin-top: 7px;
+  min-height: 44px;
+  text-align: left;
+}
+
+.dialogue > .secondary {
+  margin-top: 8px;
+}
+
+.reply {
+  background: #fff;
+  border: 1px solid var(--game-line);
+  border-radius: 9px;
+  margin-top: 9px;
+  padding: 8px;
 }
 
 .scenario {

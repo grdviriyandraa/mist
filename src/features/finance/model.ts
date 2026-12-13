@@ -52,8 +52,10 @@ export const personas = {
   dimas: { name: 'Dimas', opening: 500_000, income: 4_800_000, expenses: 3_500_000, buffer: 500_000, contribution: 400_000, target: 6_000_000, funding: 1_900_000, source: 'project' },
 } as const
 
+export const demoRent = 1_200_000
+
 export const bills = [
-  { id: 'rent', idLabel: 'Sewa kamar', enLabel: 'Room rent', idDetail: 'Kebutuhan bulanan', enDetail: 'Monthly essential', amount: 1_200_000, mandatory: true },
+  { id: 'rent', idLabel: 'Sewa kamar', enLabel: 'Room rent', idDetail: 'Kebutuhan bulanan', enDetail: 'Monthly essential', amount: demoRent, mandatory: true },
   { id: 'essentials', idLabel: 'Kebutuhan harian', enLabel: 'Daily essentials', idDetail: 'Pembayaran QRIS simulasi', enDetail: 'Simulated QRIS payment', amount: 300_000, mandatory: true },
   { id: 'split', idLabel: 'Porsi pengeluaran bersama', enLabel: 'Shared expense portion', idDetail: 'Porsi individual dari pengeluaran Rp800.000', enDetail: 'Individual portion of an Rp800,000 expense', amount: 400_000, mandatory: false },
 ] as const
@@ -82,6 +84,20 @@ export function capacity(balance: number, obligations: number, essentials: numbe
     saving: Math.max(0, Math.min(desired, available)),
     shortfall: Math.max(0, -available),
   }
+}
+
+export type GoalPriority = 'primary' | 'secondary'
+
+export function allocateGoalPreview(feasible: number, desired: Record<GoalPriority, number>, priority: GoalPriority) {
+  const rupiah = (value: number) => Number.isFinite(value) ? Math.trunc(Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, value))) : 0
+  const limit = rupiah(feasible)
+  const remainingGoal = priority === 'primary' ? 'secondary' : 'primary'
+  const first = Math.min(limit, rupiah(desired[priority]))
+  const second = Math.min(limit - first, rupiah(desired[remainingGoal]))
+  const allocations = { primary: 0, secondary: 0 }
+  allocations[priority] = first
+  allocations[remainingGoal] = second
+  return { allocations, unallocated: limit - first - second }
 }
 
 export function matchBlend(profile: number[]) {

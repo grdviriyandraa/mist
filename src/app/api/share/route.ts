@@ -26,8 +26,12 @@ function database() {
 
 function pool(url: string) {
   if (!online) {
-    const client = new Pool({ connectionString: url, max: 2 });
-    online = client.query(table).then(() => client).catch((error) => {
+    const client = new Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 5000 });
+    online = client.query(`
+      SELECT pg_advisory_xact_lock(78022303);
+      ${table};
+      ALTER TABLE mist_share_cards ENABLE ROW LEVEL SECURITY;
+    `).then(() => client).catch((error) => {
       online = undefined;
       void client.end();
       throw error;

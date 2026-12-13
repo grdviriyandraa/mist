@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyOperation, capacity, initialState, matchBlend, parseOperation, project } from './model'
+import { allocateGoalPreview, applyOperation, capacity, initialState, matchBlend, parseOperation, project } from './model'
 import type { FinanceOperation, FinanceState } from './model'
 
 const testTime = '2026-12-13T05:00:00Z'
@@ -20,6 +20,28 @@ describe('monthly allocation and Financial Blend', () => {
     expect(capacity(5_500_000, 3_000_000, 800_000, 500_000, 700_000).saving).toBe(700_000)
     expect(capacity(3_000_000, 2_900_000, 0, 500_000, 700_000)).toEqual({ saving: 0, shortfall: 400_000 })
     expect(capacity(6_000_000, 4_200_000, 0, 600_000, 0).saving).toBe(0)
+  })
+
+  it('fills two goals in priority order within the feasible contribution', () => {
+    const desired = { primary: 400_000, secondary: 450_000 }
+    expect(allocateGoalPreview(500_000, desired, 'primary')).toEqual({
+      allocations: { primary: 400_000, secondary: 100_000 }, unallocated: 0,
+    })
+    expect(allocateGoalPreview(500_000, desired, 'secondary')).toEqual({
+      allocations: { primary: 50_000, secondary: 450_000 }, unallocated: 0,
+    })
+    expect(allocateGoalPreview(1_000_000, desired, 'secondary')).toEqual({
+      allocations: desired, unallocated: 150_000,
+    })
+  })
+
+  it('uses only whole nonnegative rupiah and handles no available contribution', () => {
+    expect(allocateGoalPreview(0, { primary: 120_000, secondary: 40_000 }, 'primary')).toEqual({
+      allocations: { primary: 0, secondary: 0 }, unallocated: 0,
+    })
+    expect(allocateGoalPreview(7.5, { primary: -2, secondary: 3.9 }, 'primary')).toEqual({
+      allocations: { primary: 0, secondary: 3 }, unallocated: 4,
+    })
   })
 
   it('matches only valid four-value profiles', () => {

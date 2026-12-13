@@ -42,13 +42,24 @@ describe("private collaboration room", () => {
       .rejects.toMatchObject({ code: "owner" });
   });
 
-  test("declines an unused invite after its time limit", async () => {
-    const owner = await command(undefined, { action: "create", name: "Raka" }, undefined);
-    const roomId = owner.response.room!.id;
-    const { response: { invite } } = await command(owner.cookie, { action: "invite", roomId }, undefined);
-    memory.state.rooms[roomId].invite!.expiresAt = Date.now() - 1;
-    await expect(command(undefined, { action: "accept", invite, name: "Naya" }, undefined))
-      .rejects.toMatchObject({ code: "expired" });
+  test("declines an unused invite at the ten-minute deadline and accepts a replacement", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const owner = await command(undefined, { action: "create", name: "Raka" }, undefined);
+      const roomId = owner.response.room!.id;
+      const { response: { invite } } = await command(owner.cookie, { action: "invite", roomId }, undefined);
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      await expect(command(undefined, { action: "accept", invite, name: "Naya" }, undefined))
+        .rejects.toMatchObject({ code: "expired" });
+      expect((await readRoom(owner.cookie, roomId)).room.members).toHaveLength(1);
+      const replacement = await command(owner.cookie, { action: "invite", roomId }, undefined);
+      const partner = await command(undefined, {
+        action: "accept", invite: replacement.response.invite, name: "Naya",
+      }, undefined);
+      expect(partner.response.room?.members).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("persists the selected template and reads older rooms as kos", async () => {

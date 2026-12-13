@@ -50,7 +50,10 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
   const personaPref = usePreference("mylab-persona", "raka");
   const persona = isPersona(personaPref) ? personaPref : "raka";
   const roomReset = usePreference("mylab-room-reset-" + persona, "0");
-  const scenario = usePreference("mylab-scenario-" + persona, "");
+  const scenarioPref = usePreference("mylab-scenario-" + persona, "");
+  const scenario = scenarioPref === "kos" || scenarioPref === "apartment" ? scenarioPref : undefined;
+  const campaignId = usePreference("mylab-campaign", "");
+  const campaign = isCampaign(campaignId) && campaigns[campaignId].persona === persona ? campaigns[campaignId] : undefined;
   const [area, view, detail] = path;
   const defaultTemplate: RoomTemplate = persona === "dimas" ? "workspace" : scenario === "apartment" ? "apartment" : "kos";
   const template = view === "build" && (detail === "workspace" || detail === "kos" || detail === "apartment") ? detail : defaultTemplate;
@@ -71,18 +74,39 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
   useEffect(() => {
     if (area !== "lab" && area !== "demo" && !(area === "app" && view === "continuity")) return;
     const controller = new AbortController();
-    fetch("/api/finance?persona=" + persona, { signal: controller.signal, cache: "no-store" })
-      .then((response) => response.ok ? response.json() : undefined)
-      .then((snapshot?: FinanceSnapshot) => {
+    const live = view === "build" || view === "invite" || view === "quests" || view === "continuity";
+    let fetching = false;
+
+    async function refresh() {
+      if (fetching || controller.signal.aborted) return;
+      fetching = true;
+      try {
+        const response = await fetch("/api/finance?persona=" + persona, { signal: controller.signal, cache: "no-store" });
+        const snapshot: FinanceSnapshot | undefined = response.ok ? await response.json() : undefined;
         if (!controller.signal.aborted) {
           setFinanceRead({ key: financeKey, snapshot });
           if (snapshot) setProgress(snapshot.financials.progress);
         }
-      })
-      .catch(() => {
+      } catch {
         if (!controller.signal.aborted) setFinanceRead({ key: financeKey });
-      });
-    return () => controller.abort();
+      } finally {
+        fetching = false;
+      }
+    }
+    function refreshVisible() {
+      if (document.visibilityState === "visible") void refresh();
+    }
+    void refresh();
+    if (!live) return () => controller.abort();
+    const interval = window.setInterval(refreshVisible, 5_000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    window.addEventListener("focus", refreshVisible);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshVisible);
+      window.removeEventListener("focus", refreshVisible);
+    };
   }, [persona, area, view, financeKey]);
 
   const enterRoom = useCallback(() => router.push("/lab/build/home"), [router]);
@@ -90,6 +114,7 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
     if (roomPersona) savePreference("mylab-persona", roomPersona);
     router.push("/app/blend");
   }, [router]);
+  const openPayments = useCallback(() => router.push("/app/payments/utama"), [router]);
   const choose = (value: Persona, guided: boolean) => {
     savePreference("mylab-persona", value);
     savePreference("mylab-guided", guided ? "1" : "0");
@@ -138,8 +163,8 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
         <PageHeading language={language} title={["Jelajahi kota", "Explore town"]} description={["Dari stasiun komuter, temukan hunian yang cocok dengan rencanamu.", "Start at the station and find a place that fits your plans."]}>
           <Link className="button secondary" href="/lab/quests"><BookOpen size={16} /> {t(["Jurnal quest", "Quest journal"])}</Link>
         </PageHeading>
-        {guides && <div className="guide"><Compass size={18} /><span>{t(["Langkah pertama. Temui pemandu, bandingkan hunian, lalu masuk ke kamar.", "First step. Meet the guide, compare homes, then enter the room."])}</span><button onClick={() => savePreference("mylab-guided", "0")} aria-label={t(["Tutup panduan", "Dismiss guide"])}><X size={16} /></button></div>}
-        <Game mode="city" language={language} storageKey={persona + "-" + roomReset} onEnterRoom={enterRoom} onOpenBank={openBank} progress={progress * 100} onSaveScenario={(id) => savePreference("mylab-scenario-" + persona, id)} />
+        {guides && <div className="guide"><Compass size={18} /><span>{campaign && <Link href={"/discover/" + campaignId}>{t(campaign.label)}. </Link>}{t(["Temui pemandu, bandingkan hunian, lalu masuk ke kamar.", "Meet the guide, compare homes, then enter the room."])}</span><button onClick={() => savePreference("mylab-guided", "0")} aria-label={t(["Tutup panduan", "Dismiss guide"])}><X size={16} /></button></div>}
+        <Game mode="city" language={language} storageKey={persona + "-" + roomReset} onEnterRoom={enterRoom} onOpenBank={openBank} onOpenPayments={openPayments} progress={progress * 100} onSaveScenario={(id) => savePreference("mylab-scenario-" + persona, id)} />
       </>}
       {area === "app" && view === "continuity" && <Journey language={language} persona={persona} finance={finance} financialStatus={financialStatus} refresh={() => refreshFinance((value) => value + 1)} continuity />}
       {area === "app" && view === "privacy" && <>
@@ -152,7 +177,7 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
           <Link className="subtle-link" href="/app/continuity">{t(["Rekap perjalanan", "Journey recap"])} <ArrowUpRight size={16} /></Link>
           <Link className="subtle-link" href="/app/privacy">{t(["Privasi & akses", "Privacy & access"])} <ArrowUpRight size={16} /></Link>
         </div>
-        <Finance key={persona} language={language} mode={persona} initialView={view} onOpenLab={enterRoom} onProgress={setProgress} />
+        <Finance key={persona} language={language} mode={persona} scenario={scenario} initialView={view} onOpenLab={enterRoom} onProgress={setProgress} />
       </>}
       {area === "share" && <ShareCard language={language} slug={view} />}
     </main>

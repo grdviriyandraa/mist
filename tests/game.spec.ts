@@ -79,3 +79,25 @@ test("keeps workspace and apartment layouts separate on a narrow viewport", asyn
   await expect(items.locator("option")).toHaveCount(original + 1);
   await expect(items.locator("option", { hasText: /^Lampu / })).toHaveCount(2);
 });
+
+test.describe("city conversations", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+
+  test("follows a commuter's choices with keyboard and tap", async ({ page }) => {
+    await page.goto("/lab/explore", { waitUntil: "domcontentloaded" });
+    const commute = page.getByRole("button", { name: "Berapa lama waktu komuternya?" });
+    await commute.press("Enter");
+    await expect(page.getByRole("heading", { name: "Berapa lama waktu komuternya?" })).toBeFocused();
+    await expect(page.getByText(/Kos Mandiri 22 menit\. Apartemen Nusa sekitar 12 menit/)).toBeVisible();
+    await page.getByRole("button", { name: "Kembali ke pertanyaan" }).tap();
+    await expect(commute).toBeFocused();
+
+    await page.getByRole("button", { name: "Bagaimana menghitung biaya harian?" }).tap();
+    await page.getByRole("button", { name: "Temui Sari di ruko" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "Sari · Pedagang" })).toBeFocused();
+    await page.getByRole("button", { name: "Apa saja kebutuhan pokok?" }).tap();
+    await expect(page.getByRole("heading", { name: "Apa saja kebutuhan pokok?" })).toBeFocused();
+    await page.getByRole("button", { name: "Tinjau tagihan" }).tap();
+    await expect(page).toHaveURL(/\/app\/payments\/utama$/);
+  });
+});

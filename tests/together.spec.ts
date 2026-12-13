@@ -75,8 +75,30 @@ test("two isolated browser sessions share a private design, chat and consented g
       },
     });
     expect(update.ok()).toBeTruthy();
-    expect((await roomState(partner.request, roomId)).furniture.find((item) => item.id === sofa.id)?.y).toBe(3);
+    const conflictingEdit = await partner.request.post("/api/collaboration", {
+      data: {
+        action: "edit", roomId, operationId: "playwright-stale-sofa",
+        changes: [{ kind: "put", version: sofa.version, object: { ...sofa, y: 4 } }],
+      },
+    });
+    expect(conflictingEdit.status()).toBe(409);
+    expect(await conflictingEdit.json()).toMatchObject({ notice: "conflict" });
     const firstPartner = await roomState(partner.request, roomId);
+    expect(firstPartner.furniture.find((item) => item.id === sofa.id)).toMatchObject({ y: 3 });
+
+    const offlineMessage = "Sofa sudah dipindah";
+    try {
+      await partnerContext.setOffline(true);
+      await expect(partnerPanel.getByRole("status")).toHaveText(/Menyambungkan kembali|Reconnecting/i);
+      await ownerPanel.getByRole("textbox", { name: /Pesan untuk pasangan|Message your partner/i }).fill(offlineMessage);
+      await ownerPanel.getByRole("button", { name: /^(Kirim|Send)$/i }).click();
+      await expect(ownerPanel.getByRole("log").getByText(offlineMessage)).toBeVisible();
+      await expect(partnerPanel.getByRole("log").getByText(offlineMessage)).toHaveCount(0);
+    } finally {
+      await partnerContext.setOffline(false);
+    }
+    await expect(partnerPanel.getByRole("status")).toHaveText(/^(Terhubung|Connected)$/i);
+    await expect(partnerPanel.getByRole("log").getByText(offlineMessage)).toBeVisible();
 
     await partner.reload();
     await expect(partnerPanel.getByRole("log").getByText(message)).toBeVisible();
@@ -107,6 +129,33 @@ test("two isolated browser sessions share a private design, chat and consented g
     await partnerPanel.getByRole("button", { name: /Cabut izin progres|Revoke progress sharing/i }).click();
     await expect(partnerPanel.getByText(/Tabungan bersama|Shared savings/i)).toHaveCount(0);
     expect(await (await owner.request.get(ownerBank)).json()).toMatchObject({ financials: { saved: 500_000 } });
+
+    const partnerInitial = await partner.request.get(guestBank);
+    expect(partnerInitial.ok()).toBeTruthy();
+    const partnerPlan = (await partnerInitial.json()).plan;
+    const partnerApproval = await partner.request.post(guestBank, {
+      data: { type: "approve", key: "together-partner-plan", expectedVersion: partnerPlan.version, plan: partnerPlan },
+    });
+    expect(partnerApproval.ok()).toBeTruthy();
+    const partnerFunding = await partner.request.post(guestBank, {
+      data: { type: "fund", key: "together-partner-fund", amount: 1_000_000, outcome: "settled", source: "external" },
+    });
+    expect(partnerFunding.ok(), await partnerFunding.text()).toBeTruthy();
+    const partnerFunds = (await partnerFunding.json()).financials;
+    expect(partnerFunds.funded).toBe(1_000_000);
+    const beforeReset = await roomState(partner.request, roomId);
+
+    await owner.goto("/demo");
+    await owner.getByRole("button", { name: /^(Reset sesi|Reset session)$/i }).click();
+    await expect(owner.getByText(/Sesi pribadi direset|Personal session reset/i)).toBeVisible();
+    expect(await (await owner.request.get(ownerBank)).json()).toMatchObject({ financials: { saved: 0, funded: 0 } });
+    expect(await (await partner.request.get(guestBank)).json()).toMatchObject({ financials: partnerFunds });
+    const afterReset = await roomState(partner.request, roomId);
+    expect(afterReset.selfId).toBe(beforeReset.selfId);
+    expect(afterReset.furniture).toEqual(beforeReset.furniture);
+    expect(afterReset.messages).toEqual(beforeReset.messages);
+    expect(afterReset.goalProposal).toEqual(beforeReset.goalProposal);
+    await expect(partnerPanel.getByRole("log").getByText(offlineMessage)).toBeVisible();
 
     await owner.goto("/lab/build/raka");
     await ownerPanel.getByRole("button", { name: /Cabut akses|Revoke access/i }).click();

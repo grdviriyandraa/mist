@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import {
   avatarColors, cityBlocked, citySizes, containsTile, findPath, furniture, landmarks, normalizeRoomItems,
   roomEntrance, roomSizes, sameTile, scenarios, stationEntrance, swatches, templates, validPlacement,
   type FurnitureKind, type GamePresence, type Landmark, type Language, type RoomItem, type RoomTemplate, type Rotation, type Scenario, type Tile,
 } from "./world";
 import { drawScene, getItemAt, getLandmarkAt, sceneHeight, sceneWidth, unproject, type Gesture, type ViewMode } from "./scene";
+import { conversations, dialogueActions, dialogueDestination, type DialogueChoice } from "./npc-dialogue";
 import styles from "./game.module.css";
 
 export type { GamePresence, RoomItem, RoomTemplate, Scenario } from "./world";
@@ -16,6 +17,7 @@ type Props = {
   language: Language;
   onEnterRoom?: () => void;
   onOpenBank?: () => void;
+  onOpenPayments?: () => void;
   onSaveScenario?: (id: Scenario) => void;
   progress?: number;
   storageKey?: string;
@@ -83,12 +85,18 @@ export default function GameExperience(props: Props) {
 }
 
 function Experience({
-  mode, language, onEnterRoom, onOpenBank, onSaveScenario, progress = 0, storageKey = "default",
+  mode, language, onEnterRoom, onOpenBank, onOpenPayments, onSaveScenario, progress = 0, storageKey = "default",
   roomItems, onRoomItemsChange, onInitialRoomItems, onPresence, remotePlayers = noPlayers, playerLabel, template = "kos",
 }: Props) {
   const t = (id: string, en: string) => language === "id" ? id : en;
   const canvas = useRef<HTMLCanvasElement>(null);
   const framePlayer = useRef<Tile | undefined>(undefined);
+  const speakerHeading = useRef<HTMLHeadingElement>(null);
+  const replyHeading = useRef<HTMLHeadingElement>(null);
+  const returnChoice = useRef<HTMLButtonElement>(null);
+  const routeFocusSource = useRef<HTMLElement | undefined>(undefined);
+  const focusSpeakerOnArrival = useRef(false);
+  const dialogueId = useId();
   const [player, setPlayer] = useState<Tile>(mode === "city" ? stationEntrance : roomEntrance);
   const [route, setRoute] = useState<Tile[]>([]);
   const [direction, setDirection] = useState({ x: 1, y: 0 });
@@ -110,12 +118,16 @@ function Experience({
   const [redo, setRedo] = useState<Change[]>([]);
   const [ghost, setGhost] = useState<{ item: RoomItem; valid: boolean }>();
   const [destination, setDestination] = useState<Landmark>();
-  const [place, setPlace] = useState<Landmark | undefined>(mode === "city" ? landmarks[0] : undefined);
+  const [dialogue, setDialogue] = useState<{ place: Landmark; choice?: DialogueChoice; returnTo?: string } | undefined>(
+    mode === "city" ? { place: landmarks[0] } : undefined,
+  );
   const [notice, setNotice] = useState("");
   const drag = useRef<Drag | undefined>(undefined);
   const draggedKind = useRef<FurnitureKind | undefined>(undefined);
   const reportedLayout = useRef(false);
   const items = roomItems ?? localItems;
+  const place = dialogue?.place;
+  const choice = dialogue?.choice;
   const selection = items.find(({ id }) => id === selected);
   const storage = `mylab:game:${storageKey}`;
   const settingsStorage = `${storage}:settings`;
@@ -168,6 +180,21 @@ function Experience({
     return () => window.clearTimeout(timer);
   }, [emote, gesture]);
 
+  const showDialogue = useCallback((destination: Landmark) => {
+    const origin = routeFocusSource.current;
+    focusSpeakerOnArrival.current = Boolean(origin && document.activeElement === origin);
+    routeFocusSource.current = undefined;
+    setDialogue({ place: destination });
+  }, []);
+
+  useEffect(() => {
+    if (focusSpeakerOnArrival.current) {
+      focusSpeakerOnArrival.current = false;
+      speakerHeading.current?.focus();
+    } else if (dialogue?.choice) replyHeading.current?.focus();
+    else if (dialogue?.returnTo) returnChoice.current?.focus();
+  }, [dialogue]);
+
   useEffect(() => {
     const ctx = canvas.current?.getContext("2d");
     if (!ctx) return;
@@ -193,25 +220,28 @@ function Experience({
         setDirection(face);
         setRoute(route.slice(1));
         if (destination && sameTile(end, destination)) {
-          setPlace(destination);
+          showDialogue(destination);
           setDestination(undefined);
         }
       }
     }
     frame = requestAnimationFrame(render);
     return () => cancelAnimationFrame(frame);
-  }, [avatar, destination, direction, emote, gesture, ghost, items, mode, player, playerLabel, remotePlayers, route, sceneProgress, selected, shift, template, zoom]);
+  }, [avatar, destination, direction, emote, gesture, ghost, items, mode, player, playerLabel, remotePlayers, route, sceneProgress, selected, shift, showDialogue, template, zoom]);
 
   function playGesture(next: Gesture) {
     setGesture(next);
     setEmote(true);
   }
 
-  function move(to: Tile, target?: Landmark) {
+  function move(to: Tile, target?: Landmark, focusSource?: HTMLElement) {
     if (sameTile(to, player)) {
       setRoute([]);
       setDestination(undefined);
-      if (target) setPlace(target);
+      if (target) {
+        routeFocusSource.current = focusSource;
+        showDialogue(target);
+      }
       return;
     }
     const blocked = mode === "city" ? cityBlocked : (candidate: Tile) => items.some((item) => item.kind !== "rug" && containsTile(item, candidate));
@@ -221,6 +251,7 @@ function Experience({
       return;
     }
     setNotice("");
+    routeFocusSource.current = target ? focusSource : undefined;
     setDestination(target);
     setRoute(path);
   }
@@ -305,7 +336,13 @@ function Experience({
     }
     if (key === "e" && mode === "city") {
       const landmark = landmarks.find((at) => Math.max(Math.abs(at.x - player.x), Math.abs(at.y - player.y)) <= 1);
-      if (landmark) setPlace(landmark);
+      if (landmark) {
+        e.preventDefault();
+        setRoute([]);
+        setDestination(undefined);
+        routeFocusSource.current = e.currentTarget;
+        showDialogue(landmark);
+      }
     }
   }
 
@@ -365,7 +402,7 @@ function Experience({
     if (!held || held.pan) return;
     if (mode === "city") {
       const target = getLandmarkAt(point, zoom, shift) ?? landmarks.find((landmark) => sameTile(landmark, at));
-      move(target ?? at, target);
+      move(target ?? at, target, e.currentTarget);
       return;
     }
     if (walk) return move(at);
@@ -459,31 +496,61 @@ function Experience({
           <h2>{t("Jelajahi lingkungan", "Explore the neighbourhood")}</h2>
           <div className={styles.poiList}>
             {landmarks.map((location) => (
-              <button type="button" className={styles.poi} aria-pressed={place?.id === location.id} key={location.id} onClick={() => move(location, location)}>
-                <span className={styles.pin} style={{ background: location.color }}>{location.marker}</span>
+              <button type="button" className={styles.poi} aria-pressed={place?.id === location.id} key={location.id}
+                onClick={(event) => move(location, location, event.currentTarget)}>
+                <span className={styles.pin} style={{ background: location.color }} aria-hidden>{location.marker}</span>
                 <span>{location.title[language]}</span>
                 <span className={styles.poiArrow} aria-hidden>↗</span>
               </button>
             ))}
           </div>
-          {place && <div className={styles.dialogue}>
-            <strong>{places[place.id].role[language]}</strong>
+          {place && <section className={styles.dialogue} aria-labelledby={dialogueId}>
+            <h3 id={dialogueId} ref={speakerHeading} tabIndex={-1}>{places[place.id].role[language]}</h3>
             <p>{places[place.id].speech[language]}</p>
+            {choice ? <div className={styles.reply}>
+              <h4 ref={replyHeading} tabIndex={-1}>{choice.question[language]}</h4>
+              <p>{choice.reply[language]}</p>
+              <div className={styles.dialogueActions}>
+                <button type="button" className={styles.secondary} onClick={() => setDialogue({ place, returnTo: choice.id })}>
+                  {t("Kembali ke pertanyaan", "Back to questions")}
+                </button>
+                {choice.action === "payments" ? (onOpenPayments || onOpenBank) && (
+                  <button type="button" className={styles.secondary} onClick={onOpenPayments ?? onOpenBank}>
+                    {onOpenPayments ? dialogueActions.payments[language] : t("Buka rencana", "Open plan")}
+                  </button>
+                ) : <button type="button" className={styles.secondary} onClick={(event) => {
+                  const landmark = dialogueDestination(choice.action);
+                  if (landmark) move(landmark, landmark, event.currentTarget);
+                }}>
+                  {dialogueActions[choice.action][language]}
+                </button>}
+              </div>
+            </div> : conversations[place.id] && <div className={styles.dialogueActions}>
+              {conversations[place.id]?.map((option) => (
+                <button type="button" className={styles.secondary} key={option.id}
+                  ref={dialogue?.returnTo === option.id ? returnChoice : undefined}
+                  onClick={() => setDialogue({ place, choice: option })}>{option.question[language]}</button>
+              ))}
+            </div>}
             {place.id === "housing" && <>
               <fieldset className={styles.scenario}>
-                <legend>{t("Bandingkan biaya bulanan", "Compare monthly costs")}</legend>
+                <legend>{t("Bandingkan sewa dan waktu komuter", "Compare rent and commute")}</legend>
                 {(Object.keys(scenarios) as Scenario[]).map((id) => (
                   <label key={id} className={styles.scenarioCard}>
                     <input type="radio" name="housing-choice" value={id} checked={scenario === id} onChange={() => { setScenario(id); setSavedScenario(false); }} />
-                    <span><b>{scenarios[id][language]}</b><small>{formatPrice(scenarios[id].rent, language)} · {scenarios[id].commute} {t("menit", "min")}</small></span>
+                    <span><b>{scenarios[id][language]}</b><small>
+                      {formatPrice(scenarios[id].rent, language)} {t("/ bulan", "/ month")} · {scenarios[id].commute} {t("menit komuter", "min commute")}
+                    </small></span>
                   </label>
                 ))}
               </fieldset>
               <button type="button" className={styles.secondary} onClick={saveScenario}>{savedScenario ? t("Skenario tersimpan", "Scenario saved") : t("Simpan skenario", "Save scenario")}</button>
             </>}
             {place.id === "park" && <button type="button" className={styles.secondary} onClick={() => playGesture("wave")}>{t("Lambaikan tangan", "Wave hello")}</button>}
-            {place.id === "market" && onOpenBank && <button type="button" className={styles.secondary} onClick={onOpenBank}>{t("Buka rencana", "Open plan")}</button>}
-          </div>}
+            {place.id === "market" && !choice && onOpenBank && (
+              <button type="button" className={styles.secondary} onClick={onOpenBank}>{t("Buka rencana", "Open plan")}</button>
+            )}
+          </section>}
           {onEnterRoom && <button type="button" className={styles.primary} onClick={onEnterRoom}>{t("Masuk ke kamar", "Enter room")} <span>→</span></button>}
         </aside>
       ) : (

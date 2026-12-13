@@ -28,7 +28,7 @@ Gunakan `MIST_E2E_BROWSER=chrome` untuk mengarahkan Playwright ke Chrome terpasa
 
 ## Penyimpanan dan hosting
 
-Mode lokal menyimpan ledger simulasi dan ruang privat di SQLite pada direktori `.mist-data/`. Untuk Cloud preview dengan satu proses Node.js, jalankan dari checkout ini dan gunakan volume yang dapat ditulis. Untuk Vercel atau beberapa proses, sediakan `DATABASE_URL` PostgreSQL yang diberi TLS. Skema demo dibuat saat koneksi pertama dan memerlukan izin membuat tabel di database khusus demo. Isi nilai tersebut di pengaturan environment hosting. Salin nama variabel dari `.env.example`.
+Mode lokal menyimpan ledger simulasi dan ruang privat di SQLite pada direktori `.mist-data/`. Untuk Cloud preview dengan satu proses Node.js, gunakan volume yang dapat ditulis. Untuk Vercel atau beberapa proses, isi `DATABASE_URL` di pengaturan environment server dengan koneksi PostgreSQL ber-TLS ke database khusus demo. Role aplikasi perlu memiliki tabel demo dan izin untuk membuatnya. Bootstrap otomatis mengaktifkan keamanan tingkat baris pada tabel PostgreSQL. Nama variabel tersedia di `.env.example`.
 
 Ruang bersama menggunakan sinkronisasi berkala pada API Node.js. Riwayat chat dan furnitur bertahan lintas reload. Presence diperbarui selama klien terhubung dan memiliki batas waktu. Catat perilaku aktual dua perangkat pada environment yang akan dipakai juri.
 
@@ -36,9 +36,9 @@ Renderer kota dan kamar menggunakan Canvas 2D dengan proyeksi tile isometrik. Ke
 
 ## Cakupan build
 
-Build mencakup tiga persona, satu kawasan yang bisa dijelajahi, dan templat kos, apartemen, serta ruang kreator. Pemilihan hunian tampil sebagai konteks di bank, dengan anggaran fixture yang dapat diedit. Pilihan tahap hidup mengubah konteks quest sambil mempertahankan tujuan.
+Build mencakup tiga persona, satu kawasan yang bisa dijelajahi, dan templat kos, apartemen, serta ruang kreator. Dialog di stasiun dan pasar mengarah ke perbandingan hunian atau pembayaran simulasi. Estimasi sewa pilihan dapat diterapkan ke draft anggaran. Pratinjau dua tujuan memakai urutan prioritas dan batas kontribusi yang tersedia. Pilihan tahap hidup mengubah konteks quest sambil mempertahankan tujuan.
 
-Alur Raka menghubungkan kota, kamar, anggaran, dana masuk, pembayaran dan setoran. Alur Dimas memisahkan proyeksi penghasilan dan penerimaan proyek yang sudah tercatat. Revisi proyeksi memakai target, rekening dan riwayat yang sama. Together Mode menampilkan agregat tabungan saat kedua peserta menyetujui versi target dan izin berbagi secara terpisah. Jurnal tujuh quest memeriksa status dari desain, checkpoint, target bersama dan ledger.
+Alur Raka menghubungkan kota, kamar, anggaran, dana masuk, pembayaran dan setoran. Alur Dimas memisahkan proyeksi penghasilan dan penerimaan proyek yang sudah tercatat. Revisi proyeksi memakai target, rekening dan riwayat yang sama. Together Mode menampilkan agregat tabungan saat kedua peserta menyetujui versi target dan izin berbagi secara terpisah. Jurnal tujuh quest dan indikator kamar mengambil progres terbaru saat halaman aktif.
 
 Penerimaan rilis masih mencakup uji dua perangkat fisik, deploy dengan PostgreSQL dan verifikasi URL publik. Implementasi masih memakai satu area komuter dan kanal kampanye sintetis. Integrasi produk bank dan QRIS menggunakan contoh demo. Pemetaan setiap fitur tersedia di rencana.
 
