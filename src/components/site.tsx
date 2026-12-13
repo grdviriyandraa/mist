@@ -319,7 +319,7 @@ function Journey({ language, persona, finance, financialStatus, refresh, continu
   }
   const labels = continuity ? ["Rekap perjalanan", "Journey recap"] as const : ["Jurnal quest", "Quest journal"] as const;
   const title = lifeMode === "together" ? ["Bangun Bersama", "Build Together"] as const : lifeMode === "housing" ? ["Persiapan Hunian", "House Chaser"] as const : ["Hidup Mandiri", "Independent Living"] as const;
-  const percent = Math.floor(100 * (finance?.financials.progress ?? 0));
+  const percent = Math.round(100 * (finance?.financials.progress ?? 0));
   return <>
     <PageHeading language={language} title={labels} back={continuity ? "/app/workspace" : "/lab/explore"} />
     {continuity && <div className="journey-grid">

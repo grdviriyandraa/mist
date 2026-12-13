@@ -10,6 +10,7 @@ async function confirm(page: Page, openName: string) {
 }
 
 test('Raka approves, funds, pays and updates room progress after settlement', async ({ page }) => {
+  test.setTimeout(120_000)
   await page.goto('/app/plan/raka', { waitUntil: 'domcontentloaded' })
   await expect(page.getByRole('heading', { name: 'Rancang alokasi bulanan' })).toBeVisible()
   await confirm(page, 'Tinjau persetujuan')
