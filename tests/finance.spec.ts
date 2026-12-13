@@ -10,7 +10,7 @@ async function confirm(page: Page, openName: string) {
 }
 
 test('Raka approves, funds, pays and updates room progress after settlement', async ({ page }) => {
-  await page.goto('/app/plan/raka')
+  await page.goto('/app/plan/raka', { waitUntil: 'domcontentloaded' })
   await expect(page.getByRole('heading', { name: 'Rancang alokasi bulanan' })).toBeVisible()
   await confirm(page, 'Tinjau persetujuan')
   await expect(page.getByRole('heading', { name: 'Isi dana simulasi' })).toBeVisible()
@@ -37,6 +37,14 @@ test('Raka approves, funds, pays and updates room progress after settlement', as
   await expect(progress).toHaveAttribute('value', '0')
   await page.getByRole('button', { name: /Setoran tujuan.*Tertunda/ }).click()
   await confirm(page, 'Simulasikan berhasil')
+  await expect(progress).toHaveAttribute('value', '0.05')
+  await page.getByText('Pilihan tabungan ilustratif', { exact: true }).click()
+  const housing = page.getByRole('button', { name: /Persiapan hunian/ })
+  await expect(housing).toBeDisabled()
+  await page.getByLabel('Jangka waktu tujuan').selectOption('24')
+  await housing.click()
+  await confirm(page, 'Tinjau pilihan tabungan')
+  await expect(page.getByText('Pilihan tersimpan', { exact: false })).toContainText('Persiapan hunian')
   await expect(progress).toHaveAttribute('value', '0.05')
 
   await navigation.getByRole('button', { name: 'Ringkasan' }).click()

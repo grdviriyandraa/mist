@@ -51,6 +51,15 @@ describe("private collaboration room", () => {
       .rejects.toMatchObject({ code: "expired" });
   });
 
+  test("persists the selected template and reads older rooms as kos", async () => {
+    const owner = await command(undefined, { action: "create", name: "Raka", template: "workspace" }, undefined);
+    const roomId = owner.response.room!.id;
+    expect((await readRoom(owner.cookie, roomId)).room.template).toBe("workspace");
+    expect(owner.response.room?.furniture.some(({ kind }) => kind === "desk")).toBe(true);
+    delete memory.state.rooms[roomId].template;
+    expect((await readRoom(owner.cookie, roomId)).room.template).toBe("kos");
+  });
+
   test("retains distinct edits and rejects a stale version of the same item", async () => {
     const { owner, partner, roomId } = await createPair();
     const furniture = partner.response.room!.furniture;
@@ -75,17 +84,63 @@ describe("private collaboration room", () => {
   test("shares only verified aggregate progress with dual consent and retracts it on revocation", async () => {
     const { owner, partner, roomId } = await createPair();
     const consent = { action: "consent", roomId, share: true };
+    const ledger = new Map([["finance-owner", 500_000], ["finance-partner", 200_000]]);
+    const project = async (ref: string) => ledger.get(ref) ?? null;
+    const read = (cookie?: string) => readRoom(cookie, roomId, project);
     await expect(command(owner.cookie, consent, undefined)).rejects.toMatchObject({ code: "finance" });
-    await command(owner.cookie, consent, { id: "finance-owner", saved: 500_000 });
-    expect((await readRoom(partner.cookie, roomId)).room.sharedGoal).toBeUndefined();
-    await command(partner.cookie, consent, { id: "finance-partner", saved: 200_000 });
-    expect((await readRoom(owner.cookie, roomId)).room.sharedGoal?.settledIdr).toBe(700_000);
-    await command(partner.cookie, { action: "heartbeat", roomId }, { id: "finance-partner", saved: 100_000 });
-    expect((await readRoom(owner.cookie, roomId)).room.sharedGoal?.settledIdr).toBe(600_000);
+    await command(owner.cookie, consent, { projectionId: "finance-owner" });
+    expect((await read(partner.cookie)).room.sharedGoal).toBeUndefined();
+    await command(partner.cookie, consent, { projectionId: "finance-partner" });
+    expect((await read(owner.cookie)).room.sharedGoal).toBeUndefined();
+    await command(owner.cookie, { action: "proposeTarget", roomId, targetIdr: 30_000_000 }, undefined);
+    const version = (await readRoom(owner.cookie, roomId)).room.goalProposal!.version;
+    const approve = { action: "approveTarget", roomId, version, approve: true };
+    await command(owner.cookie, approve, undefined);
+    expect((await read(partner.cookie)).room.sharedGoal).toBeUndefined();
+    await command(partner.cookie, approve, undefined);
+    expect((await read(owner.cookie)).room.sharedGoal?.settledIdr).toBe(700_000);
+    ledger.set("finance-partner", 100_000);
+    expect((await read(owner.cookie)).room.sharedGoal?.settledIdr).toBe(600_000);
+
+    let releaseLookup!: () => void;
+    const wait = new Promise<void>((resolve) => { releaseLookup = resolve; });
+    let projectionStarted!: () => void;
+    const started = new Promise<void>((resolve) => { projectionStarted = resolve; });
+    const racingRead = readRoom(owner.cookie, roomId, async (ref) => {
+      projectionStarted();
+      await wait;
+      return project(ref);
+    });
+    await started;
+    await command(partner.cookie, { ...consent, share: false }, undefined);
+    releaseLookup();
+    expect((await racingRead).room.sharedGoal).toBeUndefined();
     await command(owner.cookie, { action: "revoke", roomId, memberId: partner.response.room!.selfId }, undefined);
-    await expect(readRoom(partner.cookie, roomId)).rejects.toMatchObject({ status: 403 });
-    const state = (await readRoom(owner.cookie, roomId)).room;
+    await expect(read(partner.cookie)).rejects.toMatchObject({ status: 403 });
+    const state = (await read(owner.cookie)).room;
     expect(state.shareProgress).toBe(false);
     expect(state.sharedGoal).toBeUndefined();
+    expect(state.goalProposal?.approved).toBe(false);
+    expect(state.goalProposal?.approvedMemberIds).toEqual([]);
+    expect(state.goalProposal?.version).toBeGreaterThan(version);
+  });
+
+  test("revising an amount invalidates preceding approvals without granting progress visibility", async () => {
+    const { owner, partner, roomId } = await createPair();
+    const propose = (targetIdr: number) => ({ action: "proposeTarget", roomId, targetIdr });
+    const approve = (version: number) => ({ action: "approveTarget", roomId, version, approve: true });
+    await expect(command(partner.cookie, propose(30_000_000), undefined)).rejects.toMatchObject({ code: "owner" });
+    await command(owner.cookie, propose(30_000_000), undefined);
+    const version = (await readRoom(owner.cookie, roomId)).room.goalProposal!.version;
+    await command(owner.cookie, approve(version), undefined);
+    await command(owner.cookie, propose(32_000_000), undefined);
+    await expect(command(partner.cookie, approve(version), undefined)).rejects.toMatchObject({ code: "targetChanged" });
+    const updated = (await readRoom(partner.cookie, roomId)).room.goalProposal!;
+    expect(updated.targetIdr).toBe(32_000_000);
+    expect(updated.approvedMemberIds).toEqual([]);
+    await Promise.all([command(owner.cookie, approve(updated.version), undefined), command(partner.cookie, approve(updated.version), undefined)]);
+    const result = (await readRoom(owner.cookie, roomId)).room;
+    expect(result.goalProposal?.approved).toBe(true);
+    expect(result.sharedGoal).toBeUndefined();
   });
 });

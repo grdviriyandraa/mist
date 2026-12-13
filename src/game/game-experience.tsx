@@ -3,13 +3,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import {
   avatarColors, cityBlocked, citySizes, containsTile, findPath, furniture, landmarks, normalizeRoomItems,
-  roomEntrance, roomSizes, sameTile, scenarios, startingItems, stationEntrance, swatches, validPlacement,
-  type FurnitureKind, type GamePresence, type Landmark, type Language, type RoomItem, type Rotation, type Scenario, type Tile,
+  roomEntrance, roomSizes, sameTile, scenarios, stationEntrance, swatches, templates, validPlacement,
+  type FurnitureKind, type GamePresence, type Landmark, type Language, type RoomItem, type RoomTemplate, type Rotation, type Scenario, type Tile,
 } from "./world";
-import { drawScene, getItemAt, getLandmarkAt, sceneHeight, sceneWidth, unproject, type ViewMode } from "./scene";
+import { drawScene, getItemAt, getLandmarkAt, sceneHeight, sceneWidth, unproject, type Gesture, type ViewMode } from "./scene";
 import styles from "./game.module.css";
 
-export type { GamePresence, RoomItem, Scenario } from "./world";
+export type { GamePresence, RoomItem, RoomTemplate, Scenario } from "./world";
 
 type Props = {
   mode: ViewMode;
@@ -21,9 +21,11 @@ type Props = {
   storageKey?: string;
   roomItems?: RoomItem[];
   onRoomItemsChange?: (items: RoomItem[]) => void;
+  onInitialRoomItems?: (items: RoomItem[]) => void;
   onPresence?: (presence: GamePresence) => void;
   remotePlayers?: GamePresence[];
   playerLabel?: string;
+  template?: RoomTemplate;
 };
 
 type Change = { before?: RoomItem; after?: RoomItem };
@@ -77,12 +79,12 @@ function itemRecord(items: RoomItem[], change: Change, forward: boolean) {
 }
 
 export default function GameExperience(props: Props) {
-  return <Experience key={`${props.mode}-${props.storageKey ?? "default"}`} {...props} />;
+  return <Experience key={`${props.mode}-${props.storageKey ?? "default"}-${props.template ?? "kos"}`} {...props} />;
 }
 
 function Experience({
   mode, language, onEnterRoom, onOpenBank, onSaveScenario, progress = 0, storageKey = "default",
-  roomItems, onRoomItemsChange, onPresence, remotePlayers = noPlayers, playerLabel,
+  roomItems, onRoomItemsChange, onInitialRoomItems, onPresence, remotePlayers = noPlayers, playerLabel, template = "kos",
 }: Props) {
   const t = (id: string, en: string) => language === "id" ? id : en;
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -92,13 +94,14 @@ function Experience({
   const [direction, setDirection] = useState({ x: 1, y: 0 });
   const [avatar, setAvatar] = useState(0);
   const [emote, setEmote] = useState(false);
+  const [gesture, setGesture] = useState<Gesture>("wave");
   const [zoom, setZoom] = useState(1);
   const [shift, setShift] = useState<Tile>({ x: 0, y: 0 });
   const [pan, setPan] = useState(false);
   const [walk, setWalk] = useState(false);
   const [scenario, setScenario] = useState<Scenario>("kos");
   const [savedScenario, setSavedScenario] = useState(false);
-  const [localItems, setLocalItems] = useState<RoomItem[]>(startingItems);
+  const [localItems, setLocalItems] = useState<RoomItem[]>(templates[template].items);
   const [ready, setReady] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [catalog, setCatalog] = useState<FurnitureKind>();
@@ -111,17 +114,24 @@ function Experience({
   const [notice, setNotice] = useState("");
   const drag = useRef<Drag | undefined>(undefined);
   const draggedKind = useRef<FurnitureKind | undefined>(undefined);
+  const reportedLayout = useRef(false);
   const items = roomItems ?? localItems;
   const selection = items.find(({ id }) => id === selected);
   const storage = `mylab:game:${storageKey}`;
+  const settingsStorage = `${storage}:settings`;
+  const layoutStorage = `${storage}:layout:${template}`;
   const sceneProgress = Math.max(0, Math.min(100, Number.isFinite(progress) ? progress : 0));
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        const data = JSON.parse(localStorage.getItem(storage) ?? "{}");
-        const storedItems = normalizeRoomItems(data.items);
-        if (storedItems) setLocalItems(storedItems);
+        const legacy = JSON.parse(localStorage.getItem(storage) ?? "{}");
+        const data = JSON.parse(localStorage.getItem(settingsStorage) ?? "null") ?? legacy;
+        if (mode === "room") {
+          const layout = JSON.parse(localStorage.getItem(layoutStorage) ?? "null") ?? (template === "kos" ? legacy.items : undefined);
+          const storedItems = normalizeRoomItems(layout);
+          if (storedItems) setLocalItems(storedItems);
+        }
         if (Number.isInteger(data.avatar) && data.avatar >= 0 && data.avatar < 4) setAvatar(data.avatar);
         if (data.scenario === "kos" || data.scenario === "apartment") {
           setScenario(data.scenario);
@@ -131,15 +141,22 @@ function Experience({
       setReady(true);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [storage]);
+  }, [layoutStorage, mode, settingsStorage, storage, template]);
 
   useEffect(() => {
     if (!ready) return;
-    const data = JSON.stringify({ items: localItems, avatar, scenario, saved: savedScenario });
     try {
-      localStorage.setItem(storage, data);
+      localStorage.setItem(settingsStorage, JSON.stringify({ avatar, scenario, saved: savedScenario }));
+      if (mode === "room" && roomItems === undefined) localStorage.setItem(layoutStorage, JSON.stringify(localItems));
     } catch { /* In-memory edits can still be used for the current visit. */ }
-  }, [avatar, localItems, ready, savedScenario, scenario, storage]);
+  }, [avatar, layoutStorage, localItems, mode, ready, roomItems, savedScenario, scenario, settingsStorage]);
+
+  useEffect(() => {
+    if (ready && mode === "room" && roomItems === undefined && onInitialRoomItems && !reportedLayout.current) {
+      reportedLayout.current = true;
+      onInitialRoomItems(localItems);
+    }
+  }, [ready, mode, roomItems, localItems, onInitialRoomItems]);
 
   useEffect(() => {
     if (mode === "room") onPresence?.({ ...player, avatar, emote });
@@ -149,7 +166,7 @@ function Experience({
     if (!emote) return;
     const timer = window.setTimeout(() => setEmote(false), 1050);
     return () => window.clearTimeout(timer);
-  }, [emote]);
+  }, [emote, gesture]);
 
   useEffect(() => {
     const ctx = canvas.current?.getContext("2d");
@@ -158,7 +175,8 @@ function Experience({
     const begin = framePlayer.current ?? player;
     const face = end ? { x: end.x - player.x, y: end.y - player.y } : direction;
     const start = performance.now();
-    const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 40 : 142;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const duration = reduced ? 40 : 142;
     let frame = 0;
     function render(current: number) {
       const phase = end ? Math.min(1, (current - start) / duration) : 1;
@@ -166,10 +184,10 @@ function Experience({
       framePlayer.current = position;
       drawScene(ctx!, {
         mode, zoom, shift, player: { ...position, avatar, emote, label: playerLabel }, direction: face,
-        moving: Boolean(end) && duration > 40, cadence: current / 35, route, items, selected, ghost, remote: remotePlayers,
-        progress: sceneProgress,
+        moving: Boolean(end) && !reduced, cadence: current / 35, route, items, selected, ghost, remote: remotePlayers,
+        progress: sceneProgress, template, gesture, gestureMotion: reduced ? 0 : (current - start) / 60,
       });
-      if (end && phase < 1) frame = requestAnimationFrame(render);
+      if (end && phase < 1 || !end && emote && !reduced && current - start < 850) frame = requestAnimationFrame(render);
       if (end && phase === 1) {
         setPlayer(end);
         setDirection(face);
@@ -182,7 +200,12 @@ function Experience({
     }
     frame = requestAnimationFrame(render);
     return () => cancelAnimationFrame(frame);
-  }, [avatar, destination, direction, emote, ghost, items, mode, player, playerLabel, remotePlayers, route, sceneProgress, selected, shift, zoom]);
+  }, [avatar, destination, direction, emote, gesture, ghost, items, mode, player, playerLabel, remotePlayers, route, sceneProgress, selected, shift, template, zoom]);
+
+  function playGesture(next: Gesture) {
+    setGesture(next);
+    setEmote(true);
+  }
 
   function move(to: Tile, target?: Landmark) {
     if (sameTile(to, player)) {
@@ -369,7 +392,7 @@ function Experience({
         <div className={`${styles.stage} ${mode === "room" ? styles.room : ""}`}>
           <div className={styles.sceneTitle}>
             <span className={styles.signal} />
-            {mode === "city" ? t("Kota Cakrawala", "Cakrawala City") : t("Kamar masa depan", "Future room")}
+            {mode === "city" ? t("Kota Cakrawala", "Cakrawala City") : templates[template][language]}
           </div>
           <canvas
             className={`${styles.canvas} ${pan ? styles.pan : ""}`} ref={canvas} width={sceneWidth} height={sceneHeight}
@@ -405,7 +428,14 @@ function Experience({
             <select id={`avatar-${mode}`} value={avatar} onChange={(e) => setAvatar(Number(e.target.value))} style={{ borderColor: avatarColors[avatar] }}>
               {avatarNames.map((name, i) => <option key={name} value={i}>{name}</option>)}
             </select>
-            <button type="button" className={styles.secondary} onClick={() => setEmote(true)}>{t("Lambaikan", "Wave")} ✦</button>
+            <button type="button" className={styles.secondary} onClick={() => playGesture("wave")}>{t("Lambaikan", "Wave")} ✦</button>
+            <select aria-label={t("Gestur lain", "Other gestures")} value="" onChange={(event) => {
+              if (event.target.value === "celebrate" || event.target.value === "think") playGesture(event.target.value);
+            }}>
+              <option value="" disabled>{t("Gestur", "Gesture")}</option>
+              <option value="celebrate">{t("Rayakan", "Celebrate")}</option>
+              <option value="think">{t("Berpikir", "Think")}</option>
+            </select>
             {mode === "room" && <button type="button" className={styles.secondary} aria-pressed={walk} onClick={() => { setWalk(!walk); setCatalog(undefined); }}>{walk ? t("Edit kamar", "Edit room") : t("Berjalan", "Walk")}</button>}
           </div>
           {(mode === "city" || walk) && (
@@ -451,7 +481,7 @@ function Experience({
               </fieldset>
               <button type="button" className={styles.secondary} onClick={saveScenario}>{savedScenario ? t("Skenario tersimpan", "Scenario saved") : t("Simpan skenario", "Save scenario")}</button>
             </>}
-            {place.id === "park" && <button type="button" className={styles.secondary} onClick={() => setEmote(true)}>{t("Lambaikan tangan", "Wave hello")}</button>}
+            {place.id === "park" && <button type="button" className={styles.secondary} onClick={() => playGesture("wave")}>{t("Lambaikan tangan", "Wave hello")}</button>}
             {place.id === "market" && onOpenBank && <button type="button" className={styles.secondary} onClick={onOpenBank}>{t("Buka rencana", "Open plan")}</button>}
           </div>}
           {onEnterRoom && <button type="button" className={styles.primary} onClick={onEnterRoom}>{t("Masuk ke kamar", "Enter room")} <span>→</span></button>}

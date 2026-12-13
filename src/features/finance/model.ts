@@ -3,6 +3,12 @@ export type Outcome = 'settled' | 'pending' | 'failed'
 export type EventKind = 'fund' | 'pay' | 'save'
 export type Style = 'growth' | 'stability' | 'balanced' | 'business'
 export type IncomeSource = 'external' | 'salary' | 'allowance' | 'project'
+export type ProductId = 'reserve' | 'flexible' | 'housing'
+export interface ProductChoice {
+  id: ProductId
+  months: number
+  immediateAccess: boolean
+}
 
 export interface Plan {
   version: number
@@ -35,6 +41,7 @@ export interface FinanceState {
   plan: Plan
   approvedPlan: Plan | null
   blend: Style | 'skip' | null
+  product?: ProductChoice
   events: LedgerEvent[]
   operations: Record<string, string>
 }
@@ -56,6 +63,17 @@ export const vectors: Record<Style, [number, number, number, number]> = {
   stability: [40, 95, 60, 20],
   balanced: [60, 65, 90, 35],
   business: [80, 45, 40, 95],
+}
+
+export const products = {
+  reserve: { minMonths: 0, immediateAccess: true },
+  flexible: { minMonths: 3, immediateAccess: false },
+  housing: { minMonths: 24, immediateAccess: false },
+} satisfies Record<ProductId, { minMonths: number; immediateAccess: boolean }>
+
+export function suitableProduct({ id, months, immediateAccess }: ProductChoice) {
+  const product = products[id]
+  return months >= product.minMonths && (!immediateAccess || product.immediateAccess)
 }
 
 export function capacity(balance: number, obligations: number, essentials: number, buffer: number, desired: number) {
@@ -106,11 +124,14 @@ export function project(state: FinanceState) {
   const outstanding = bills.filter((bill) => bill.mandatory && !paidBills.includes(bill.id)).reduce((sum, bill) => sum + bill.amount, 0)
   const saved = total('save')
   const funded = total('fund')
+  const confirmedProjectReceipts = settled
+    .filter((event) => event.kind === 'fund' && event.source === 'project')
+    .reduce((sum, event) => sum + event.amount, 0)
   const balance = state.opening + funded - total('pay') - saved
   const plan = state.approvedPlan ?? state.plan
   const executable = capacity(balance, outstanding, 0, plan.buffer, Math.max(0, plan.contribution - saved))
   return {
-    balance, saved, funded, outstanding, paidBills, buffer: plan.buffer, target: plan.target,
+    balance, saved, funded, confirmedProjectReceipts, outstanding, paidBills, buffer: plan.buffer, target: plan.target,
     executable, progress: Math.max(0, Math.min(1, saved / plan.target)),
   }
 }
@@ -128,6 +149,7 @@ export function isPersona(value: unknown): value is Persona {
 type Operation =
   | { type: 'approve'; key: string; expectedVersion: number; plan: Omit<Plan, 'version'> }
   | { type: 'blend'; key: string; style: Style | 'skip' }
+  | { type: 'product'; key: string; choice: ProductChoice }
   | { type: 'fund'; key: string; amount: number; outcome: Outcome; source: IncomeSource }
   | { type: 'pay'; key: string; billId: string; outcome: Outcome }
   | { type: 'save'; key: string; amount: number; outcome: Outcome }
@@ -165,6 +187,15 @@ export function parseOperation(value: unknown): Operation {
       const { style } = value
       if (style === 'skip' || (typeof style === 'string' && Object.hasOwn(vectors, style))) {
         return { key, type, style: style as Style | 'skip' }
+      }
+      break
+    }
+    case 'product': {
+      const { choice } = value
+      if (!isRecord(choice)) break
+      const { id, months, immediateAccess } = choice
+      if (typeof id === 'string' && Object.hasOwn(products, id) && integer(months, 1) && months <= 120 && typeof immediateAccess === 'boolean') {
+        return { key, type, choice: { id: id as ProductId, months, immediateAccess } }
       }
       break
     }
@@ -225,6 +256,11 @@ export function applyOperation(state: FinanceState, operation: Operation, eventI
     }
     case 'blend':
       next.blend = operation.style
+      break
+    case 'product':
+      if (!state.approvedPlan) throw new FinanceError('approve_first', 409)
+      if (!suitableProduct(operation.choice)) throw new FinanceError('product_mismatch', 409)
+      next.product = operation.choice
       break
     case 'fund':
     case 'pay':

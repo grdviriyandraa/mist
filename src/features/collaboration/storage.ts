@@ -2,12 +2,12 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Pool } from "pg";
-import type { AvatarPresence, RoomMember, RoomMessage, SharedFurniture } from "./contracts";
+import type { AvatarPresence, GoalProposal, RoomMember, RoomMessage, SharedFurniture } from "./contracts";
+import type { RoomTemplate } from "../../game/world";
 
 export type StoredMember = Omit<RoomMember, "online"> & {
   seenAt: number;
   shared?: boolean;
-  settledIdr?: number;
   financeId?: string;
   avatar?: AvatarPresence;
 };
@@ -17,12 +17,14 @@ type Invite = { hash: string; expiresAt: number };
 export type StoredRoom = {
   id: string;
   revision: number;
+  template?: RoomTemplate;
   expiresAt: number;
   invite?: Invite;
   members: StoredMember[];
   furniture: SharedFurniture[];
   messages: RoomMessage[];
   operations: string[];
+  goalProposal?: GoalProposal;
 };
 
 export type StoreState = {

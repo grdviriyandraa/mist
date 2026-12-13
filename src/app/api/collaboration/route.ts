@@ -3,7 +3,10 @@ import {
   collaborationCookie, CollaborationError, command, readRoom, sessionSeconds,
   type VerifiedFinance,
 } from "../../../features/collaboration/service";
-import { FINANCE_COOKIE, financeSessionId, readFinanceProgress } from "../../../features/finance/store";
+import {
+  FINANCE_COOKIE, financeSessionId, readFinanceProgress,
+  readFinanceProgressByProjectionId, registerFinanceProjection,
+} from "../../../features/finance/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,11 +21,16 @@ function errorResponse(error: unknown) {
   return json({ notice: "unavailable" }, 503);
 }
 
+async function readProjection(id: string, persona: "raka" | "naya") {
+  return (await readFinanceProgressByProjectionId(id, persona))?.saved ?? null;
+}
+
 export async function GET(request: NextRequest) {
   try {
     return json(await readRoom(
       request.cookies.get(collaborationCookie)?.value,
       request.nextUrl.searchParams.get("roomId") ?? "",
+      readProjection,
     ));
   } catch (error) {
     return errorResponse(error);
@@ -32,17 +40,15 @@ export async function GET(request: NextRequest) {
 async function financeFor(
   request: NextRequest, token: string | undefined, input: Record<string, unknown>,
 ): Promise<VerifiedFinance | undefined> {
-  const needsFinance = input.action === "consent" && input.share === true
-    || input.action === "heartbeat" && input.avatar === undefined;
-  if (!needsFinance || typeof input.roomId !== "string") return;
+  if (input.action !== "consent" || input.share !== true || typeof input.roomId !== "string") return;
   const account = financeSessionId(request.cookies.get(FINANCE_COOKIE)?.value);
   if (!account) return;
   const { room } = await readRoom(token, input.roomId);
   const self = room.members.find(({ id }) => id === room.selfId);
-  if (!self || input.action === "heartbeat" && !room.shareProgress) return;
+  if (!self) return;
   const persona = self.role === "owner" ? "raka" : "naya";
   const progress = await readFinanceProgress(account, persona);
-  if (progress) return { id: account, saved: progress.saved };
+  if (progress) return { projectionId: await registerFinanceProjection(account) };
 }
 
 export async function POST(request: NextRequest) {
@@ -69,7 +75,10 @@ export async function POST(request: NextRequest) {
     }
     const token = request.cookies.get(collaborationCookie)?.value;
     const { response, cookie } = await command(token, input, await financeFor(request, token, input));
-    const result = json(response);
+    const active = response.room;
+    const refresh = active?.shareProgress && active.goalProposal?.approved
+      && !(input.action === "heartbeat" && input.avatar !== undefined);
+    const result = json(refresh ? { ...response, ...await readRoom(cookie ?? token, active.id, readProjection) } : response);
     if (cookie) {
       result.cookies.set(collaborationCookie, cookie, {
         httpOnly: true, secure: request.nextUrl.protocol === "https:"

@@ -1,4 +1,4 @@
-import type { GamePresence, RoomItem } from "../../game/world";
+import type { GamePresence, RoomItem, RoomTemplate } from "../../game/world";
 
 export type RoomFurniture = RoomItem;
 
@@ -21,13 +21,21 @@ export type RoomMessage = {
   at: number;
 };
 
+export type GoalProposal = {
+  version: number;
+  targetIdr: number;
+  approvedMemberIds: string[];
+};
+
 export type RoomSnapshot = {
   id: string;
   revision: number;
+  template: RoomTemplate;
   selfId: string;
   members: RoomMember[];
   furniture: SharedFurniture[];
   messages: RoomMessage[];
+  goalProposal?: GoalProposal & { approved: boolean };
   shareProgress: boolean;
   sharedGoal?: { targetIdr: number; settledIdr: number };
 };
@@ -37,12 +45,14 @@ export type FurnitureChange =
   | { kind: "remove"; version: number; objectId: string };
 
 export type RoomCommand =
-  | { action: "create"; name: string; furniture?: RoomFurniture[] }
+  | { action: "create"; name: string; furniture?: RoomFurniture[]; template?: RoomTemplate }
   | { action: "accept"; invite: string; name: string }
   | { action: "invite"; roomId: string }
   | { action: "heartbeat"; roomId: string; avatar?: AvatarPresence }
   | { action: "chat"; roomId: string; operationId: string; text: string }
   | { action: "edit"; roomId: string; operationId: string; changes: FurnitureChange[] }
+  | { action: "proposeTarget"; roomId: string; targetIdr: number }
+  | { action: "approveTarget"; roomId: string; version: number; approve: boolean }
   | { action: "consent"; roomId: string; share: boolean }
   | { action: "revoke"; roomId: string; memberId: string }
   | { action: "leave"; roomId: string };

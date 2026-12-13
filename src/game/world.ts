@@ -1,6 +1,7 @@
 export type Tile = { x: number; y: number };
 export type Language = "id" | "en";
 export type Scenario = "kos" | "apartment";
+export type RoomTemplate = Scenario | "workspace";
 export type Rotation = 0 | 1 | 2 | 3;
 export type Scale = 1 | 2;
 
@@ -22,6 +23,9 @@ export const furniture = {
   lamp: { id: "Lampu", en: "Lamp", icon: "◉", width: 1, depth: 1, color: "#ebc176", price: 140_000 },
   shelf: { id: "Rak", en: "Shelf", icon: "▥", width: 2, depth: 1, color: "#80bca6", price: 290_000 },
   rug: { id: "Karpet", en: "Rug", icon: "◇", width: 2, depth: 2, color: "#82b9c9", price: 210_000 },
+  desk: { id: "Meja kerja", en: "Desk", icon: "▱", width: 2, depth: 1, color: "#ba906d", price: 550_000 },
+  stool: { id: "Bangku", en: "Stool", icon: "●", width: 1, depth: 1, color: "#a7b4d6", price: 145_000 },
+  cabinet: { id: "Lemari", en: "Cabinet", icon: "▮", width: 2, depth: 1, color: "#93a797", price: 620_000 },
 };
 
 export type FurnitureKind = keyof typeof furniture;
@@ -52,6 +56,30 @@ export const startingItems: RoomItem[] = [
   { id: "f-plant", kind: "plant", x: 0, y: 6, rotation: 0, scale: 1, color: furniture.plant.color },
   { id: "f-lamp", kind: "lamp", x: 6, y: 2, rotation: 0, scale: 1, color: furniture.lamp.color },
 ];
+
+function furnishing(kind: FurnitureKind, x: number, y: number, rotation: Rotation = 0, scale: Scale = 1): RoomItem {
+  return { id: `f-${kind}-${x}-${y}`, kind, x, y, rotation, scale, color: furniture[kind].color };
+}
+
+export const templates: Record<RoomTemplate, { id: string; en: string; items: RoomItem[] }> = {
+  kos: { id: "Kos Mandiri", en: "Independent studio", items: startingItems },
+  apartment: {
+    id: "Apartemen Nusa", en: "Nusa apartment",
+    items: [
+      furnishing("bed", 0, 0, 0, 2), furnishing("sofa", 4, 1), furnishing("chair", 7, 3),
+      furnishing("table", 4, 3), furnishing("cabinet", 8, 0), furnishing("shelf", 0, 4, 1),
+      furnishing("rug", 3, 5, 0, 2), furnishing("lamp", 7, 6), furnishing("plant", 2, 6),
+    ],
+  },
+  workspace: {
+    id: "Studio Kreator", en: "Creator workspace",
+    items: [
+      furnishing("cabinet", 0, 0), furnishing("shelf", 0, 2, 1), furnishing("sofa", 2, 2),
+      furnishing("rug", 3, 4, 0, 2), furnishing("desk", 6, 1), furnishing("stool", 7, 2),
+      furnishing("lamp", 8, 1), furnishing("plant", 0, 6),
+    ],
+  },
+};
 
 export const cityBuildings = [
   { x: 1, y: 3, w: 4, d: 3, h: 64, c: "#7daebd", type: "station" },

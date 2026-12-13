@@ -7,11 +7,20 @@ import { useRouter } from "next/navigation";
 import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Building2, Compass, Globe2, Home, Landmark, MapPin, Menu, Share2, X } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { campaigns, isCampaign, isPersona, personas, playbooks, translate, type Language, type Persona } from "./content";
+import type { FinanceSnapshot } from "@/features/finance/store";
+import type { LifeMode } from "@/features/journey/quests";
+import type { RoomTemplate } from "@/game/world";
+import { FinanceNextStep, QuestJournal } from "./quest-journal";
 import { RoomExperience } from "./room";
 
 const Game = dynamic(() => import("@/game/game-experience"), { ssr: false });
 const Finance = dynamic(() => import("@/features/finance/finance-experience"), { ssr: false });
 const demoLabel = ["Simulasi demo kompetisi", "Competition demo simulation"] as const;
+const roomTemplates = [
+  ["kos", ["Kos mandiri", "Studio room"]],
+  ["apartment", ["Apartemen", "Apartment"]],
+  ["workspace", ["Ruang kreator", "Creator workspace"]],
+] as const;
 
 function usePreference(key: string, fallback: string) {
   return useSyncExternalStore(
@@ -43,11 +52,18 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
   const roomReset = usePreference("mylab-room-reset-" + persona, "0");
   const scenario = usePreference("mylab-scenario-" + persona, "");
   const [area, view, detail] = path;
+  const defaultTemplate: RoomTemplate = persona === "dimas" ? "workspace" : scenario === "apartment" ? "apartment" : "kos";
+  const template = view === "build" && (detail === "workspace" || detail === "kos" || detail === "apartment") ? detail : defaultTemplate;
   const router = useRouter();
   const [progress, setProgress] = useState(0);
+  const [financeRead, setFinanceRead] = useState<{ key: string; snapshot?: FinanceSnapshot }>();
+  const [reloadFinance, refreshFinance] = useState(0);
   const [mobileMenu, setMobileMenu] = useState(false);
   const guides = usePreference("mylab-guided", "0") === "1";
   const t = (words: readonly [string, string]) => translate(language, words);
+  const financeKey = [persona, area, view, reloadFinance].join(":");
+  const finance = financeRead?.key === financeKey ? financeRead.snapshot : undefined;
+  const financialStatus = financeRead?.key === financeKey ? (finance ? "ready" : "error") : "loading";
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -57,12 +73,17 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
     const controller = new AbortController();
     fetch("/api/finance?persona=" + persona, { signal: controller.signal, cache: "no-store" })
       .then((response) => response.ok ? response.json() : undefined)
-      .then((data) => {
-        if (!controller.signal.aborted) setProgress(data?.financials?.progress ?? data?.snapshot?.financials?.progress ?? 0);
+      .then((snapshot?: FinanceSnapshot) => {
+        if (!controller.signal.aborted) {
+          setFinanceRead({ key: financeKey, snapshot });
+          if (snapshot) setProgress(snapshot.financials.progress);
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted) setFinanceRead({ key: financeKey });
+      });
     return () => controller.abort();
-  }, [persona, area, view]);
+  }, [persona, area, view, financeKey]);
 
   const enterRoom = useCallback(() => router.push("/lab/build/home"), [router]);
   const openBank = useCallback((roomPersona?: Persona) => {
@@ -107,9 +128,12 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
         <PageHeading language={language} title={["Ruang saya", "My room"]} description={["Tata ruang yang ingin kamu tinggali dan lihat perkembangannya.", "Design the room you want to live in and see how it grows."]} back="/lab/explore">
           <Link className="button secondary" href="/lab/quests"><BookOpen size={16} /> {t(["Jurnal quest", "Quest journal"])}</Link>
         </PageHeading>
-        <RoomExperience key={persona + roomReset} roomKey={persona + "-" + roomReset} language={language} persona={persona} progress={progress} inviteToken={view === "invite" ? detail : undefined} onOpenBank={openBank} />
+        {view === "build" && <nav className="room-templates" aria-label={t(["Templat kamar", "Room templates"])}>
+          {roomTemplates.map(([id, label]) => <Link key={id} className="button secondary" aria-current={template === id ? "page" : undefined} href={"/lab/build/" + id}>{t(label)}</Link>)}
+        </nav>}
+        <RoomExperience key={persona + roomReset + template} roomKey={persona + "-" + roomReset} language={language} persona={persona} progress={finance?.financials.progress ?? 0} inviteToken={view === "invite" ? detail : undefined} template={template} showTogether={detail === "together"} onOpenBank={openBank} />
       </>}
-      {area === "lab" && view === "quests" && <Journey language={language} persona={persona} progress={progress} checkpoint={checkpoint} />}
+      {area === "lab" && view === "quests" && <Journey language={language} persona={persona} finance={finance} financialStatus={financialStatus} refresh={() => refreshFinance((value) => value + 1)} checkpoint={checkpoint} />}
       {area === "lab" && (!view || view === "explore") && <>
         <PageHeading language={language} title={["Jelajahi kota", "Explore town"]} description={["Dari stasiun komuter, temukan hunian yang cocok dengan rencanamu.", "Start at the station and find a place that fits your plans."]}>
           <Link className="button secondary" href="/lab/quests"><BookOpen size={16} /> {t(["Jurnal quest", "Quest journal"])}</Link>
@@ -117,10 +141,10 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
         {guides && <div className="guide"><Compass size={18} /><span>{t(["Langkah pertama. Temui pemandu, bandingkan hunian, lalu masuk ke kamar.", "First step. Meet the guide, compare homes, then enter the room."])}</span><button onClick={() => savePreference("mylab-guided", "0")} aria-label={t(["Tutup panduan", "Dismiss guide"])}><X size={16} /></button></div>}
         <Game mode="city" language={language} storageKey={persona + "-" + roomReset} onEnterRoom={enterRoom} onOpenBank={openBank} progress={progress * 100} onSaveScenario={(id) => savePreference("mylab-scenario-" + persona, id)} />
       </>}
-      {area === "app" && view === "continuity" && <Journey language={language} persona={persona} progress={progress} continuity />}
+      {area === "app" && view === "continuity" && <Journey language={language} persona={persona} finance={finance} financialStatus={financialStatus} refresh={() => refreshFinance((value) => value + 1)} continuity />}
       {area === "app" && view === "privacy" && <>
         <PageHeading language={language} title={["Privasi & akses", "Privacy & access"]} back="/app/workspace" />
-        <section className="panel"><p>{t(["Izin berbagi progres dan keanggotaan ruang dikelola terpisah. Kamu dapat mencabut izin tanpa memindahkan dana.", "Progress sharing and room membership are managed separately. Revoking permission leaves your funds in your account."])}</p><Link className="button primary" href="/lab/build/home">{t(["Kelola ruang bersama", "Manage shared room"])} <ArrowRight size={16} /></Link></section>
+        <section className="panel"><p>{t(["Izin berbagi progres dan keanggotaan ruang dikelola terpisah. Kamu dapat mencabut izin tanpa memindahkan dana.", "Progress sharing and room membership are managed separately. Revoking permission leaves your funds in your account."])}</p><Link className="button primary" href="/lab/build/together#together">{t(["Kelola ruang bersama", "Manage shared room"])} <ArrowRight size={16} /></Link></section>
       </>}
       {area === "app" && view !== "continuity" && view !== "privacy" && <>
         <div className="bank-links">
@@ -186,13 +210,17 @@ function Discover({ language, campaignId, choose }: { language: Language; campai
     <PageHeading language={language} title={["Pilih kampanye", "Browse campaigns"]} />
     <div className="campaign-grid">{Object.entries(campaigns).map(([id, item]) => <Link className="panel campaign" href={"/discover/" + id} key={id}><Compass size={22} /><h2>{t(item.label)}</h2><p>{t(item.text)}</p><span>{t(["Lihat detail", "View details"])} <ArrowRight size={16} /></span></Link>)}</div>
   </>;
-  const destination = campaignId === "together" ? "/lab/build/home" : campaignId === "employer" ? "/app/onboarding" : "/lab/explore";
+  const destination = campaignId === "together" ? "/lab/build/together#together" : campaignId === "employer" ? "/app/onboarding" : "/lab/explore";
   return <>
     <PageHeading language={language} title={campaign.label} description={campaign.text} back="/discover" />
     <section className="panel campaign-detail">
       <div>
         <h2>{t(["Mulai sebagai", "Start as"])} {personas[campaign.persona].name}</h2><p>{t(personas[campaign.persona].description)}</p>
-        <Link className="button primary" href={destination} onClick={() => { choose(campaign.persona, true); savePreference("mylab-campaign", campaignId ?? "commuter"); }}>{t(["Mulai skenario", "Start scenario"])} <ArrowRight size={16} /></Link>
+        <Link className="button primary" href={destination} onClick={() => {
+          choose(campaign.persona, true);
+          savePreference("mylab-campaign", campaignId ?? "commuter");
+          if (campaignId === "together") savePreference("mylab-lifecycle-" + campaign.persona, "together");
+        }}>{t(["Mulai skenario", "Start scenario"])} <ArrowRight size={16} /></Link>
       </div>
       {campaignId === "commuter" && <div className="checkpoint">
         <Image src="/api/checkpoint" width={104} height={104} alt={t(["QR checkpoint stasiun", "Station checkpoint QR"])} unoptimized />
@@ -216,6 +244,8 @@ function Demo({ language, persona, choose, setProgress }: { language: Language; 
       if (!response.ok) throw new Error("Reset failed");
       localStorage.removeItem("mylab-scenario-" + persona);
       localStorage.removeItem("mylab-checkpoint-" + persona);
+      localStorage.removeItem("mylab-active-quest-" + persona);
+      localStorage.removeItem("mylab-housing-since-" + persona);
       savePreference("mylab-room-reset-" + persona, String(Date.now()));
       setProgress(0);
       setMessage(t(["Sesi pribadi direset.", "Personal session reset."]));
@@ -234,11 +264,22 @@ function Demo({ language, persona, choose, setProgress }: { language: Language; 
   </>;
 }
 
-function Journey({ language, persona, progress, continuity, checkpoint }: { language: Language; persona: Persona; progress: number; continuity?: boolean; checkpoint?: boolean }) {
+function Journey({ language, persona, finance, financialStatus, refresh, continuity, checkpoint }: {
+  language: Language;
+  persona: Persona;
+  finance?: FinanceSnapshot;
+  financialStatus: "loading" | "ready" | "error";
+  refresh: () => void;
+  continuity?: boolean;
+  checkpoint?: boolean;
+}) {
   const t = (words: readonly [string, string]) => translate(language, words);
   const scenario = usePreference("mylab-scenario-" + persona, "");
-  const lifeMode = usePreference("mylab-lifecycle-" + persona, persona === "naya" ? "together" : "independent");
+  const lifePref = usePreference("mylab-lifecycle-" + persona, persona === "naya" ? "together" : "independent");
+  const lifeMode: LifeMode = lifePref === "together" || lifePref === "housing" ? lifePref : "independent";
+  const housingSince = usePreference("mylab-housing-since-" + persona, "");
   const marked = usePreference("mylab-checkpoint-" + persona, "0") === "1";
+  const selected = usePreference("mylab-active-quest-" + persona, "");
   useEffect(() => {
     if (checkpoint) savePreference("mylab-checkpoint-" + persona, "1");
   }, [persona, checkpoint]);
@@ -278,18 +319,24 @@ function Journey({ language, persona, progress, continuity, checkpoint }: { lang
   }
   const labels = continuity ? ["Rekap perjalanan", "Journey recap"] as const : ["Jurnal quest", "Quest journal"] as const;
   const title = lifeMode === "together" ? ["Bangun Bersama", "Build Together"] as const : lifeMode === "housing" ? ["Persiapan Hunian", "House Chaser"] as const : ["Hidup Mandiri", "Independent Living"] as const;
-  const percent = Math.floor(100 * Math.min(1, Math.max(0, progress)));
+  const percent = Math.floor(100 * (finance?.financials.progress ?? 0));
   return <>
     <PageHeading language={language} title={labels} back={continuity ? "/app/workspace" : "/lab/explore"} />
-    <div className="journey-grid">
-      <section className="panel journey-card"><Compass size={24} /><h2>{t(["Quest komuter", "Commuter quest"])}</h2><p>{scenario || marked ? t(["Checkpoint atau skenario telah dicatat.", "Checkpoint or scenario recorded."]) : t(["Bandingkan kos dan komuter di kota.", "Compare rent and commuting in town."])}</p><Link className="button secondary" href="/lab/explore">{t(["Buka kota", "Open town"])} <ArrowRight size={16} /></Link></section>
+    {continuity && <div className="journey-grid">
+      <section className="panel journey-card"><Compass size={24} /><h2>{t(["Eksplorasi kota", "City exploration"])}</h2><p>{scenario || marked ? t(["Checkpoint atau skenario telah dicatat.", "Checkpoint or scenario recorded."]) : t(["Bandingkan kos dan komuter di kota.", "Compare rent and commuting in town."])}</p><Link className="button secondary" href="/lab/explore">{t(["Buka kota", "Open town"])} <ArrowRight size={16} /></Link></section>
       <section className="panel journey-card"><Landmark size={24} /><h2>{t(title)}</h2><p>{t(["Lakukan setoran pertama yang berhasil untuk mencatat kemajuan.", "Make your first settled contribution to record progress."])}</p><progress aria-label={t(["Progres tujuan", "Goal progress"])} value={percent} max={100} /> <strong>{percent}%</strong><Link className="button secondary" href="/app/goals/independent">{t(["Buka tujuan", "Open goal"])} <ArrowRight size={16} /></Link></section>
       <section className="panel journey-card"><BookOpen size={24} /><h2>{t(playbooks[persona].label)}</h2><p>{t(playbooks[persona].detail)}</p><Link className="button secondary" href="/app/plan/utama">{t(["Tinjau rencana", "Review plan"])} <ArrowRight size={16} /></Link></section>
-    </div>
+    </div>}
     {continuity && <>
-      <div className="panel demo-reset"><div><h2>{t(["Tahap hidup", "Life stage"])}</h2><p>{t(["Pilih tema quest berikut sambil mempertahankan tujuan yang sama.", "Choose your next quest theme while keeping your current goal."])}</p></div><select className="stage-select" aria-label={t(["Tahap hidup", "Life stage"])} value={lifeMode} onChange={(event) => savePreference("mylab-lifecycle-" + persona, event.target.value)}><option value="independent">{t(["Hidup mandiri", "Independent living"])}</option><option value="together">{t(["Tata bersama", "Build together"])}</option><option value="housing">{t(["Persiapan hunian", "House Chaser"])}</option></select></div>
+      <aside className="quest-journal"><FinanceNextStep language={language} finance={finance} financialStatus={financialStatus} refresh={refresh} /></aside>
+      <div id="life-stage" className="panel demo-reset"><div><h2>{t(["Tahap hidup", "Life stage"])}</h2><p>{t(["Pilih tema quest berikut sambil mempertahankan tujuan yang sama.", "Choose your next quest theme while keeping your current goal."])}</p></div><select className="stage-select" aria-label={t(["Tahap hidup", "Life stage"])} value={lifeMode} onChange={(event) => {
+        const value = event.target.value;
+        if (value === "housing" && !housingSince) savePreference("mylab-housing-since-" + persona, new Date().toISOString());
+        savePreference("mylab-lifecycle-" + persona, value);
+      }}><option value="independent">{t(["Hidup mandiri", "Independent living"])}</option><option value="together">{t(["Tata bersama", "Build together"])}</option><option value="housing">{t(["Persiapan hunian", "House Chaser"])}</option></select></div>
       <div className="panel demo-reset"><div><h2>{t(["Bagikan panduan", "Share the playbook"])}</h2><p>{t(playbooks[persona].label)}. {t(playbooks[persona].detail)}</p></div><button className="button secondary" onClick={share} disabled={busy}><Share2 size={16} /> {t(["Salin tautan", "Copy link"])}</button>{token && <><Link className="button secondary" href={"/share/" + token}>{t(["Buka kartu", "Open card"])}</Link><button className="button secondary" onClick={revoke} disabled={busy}>{t(["Cabut tautan", "Revoke link"])}</button></>}<span role="status">{shareStatus}</span></div>
     </>}
+    {!continuity && <QuestJournal language={language} mode={lifeMode} housingSince={housingSince} finance={finance} financialStatus={financialStatus} refresh={refresh} scenarioSaved={Boolean(scenario)} checkpoint={checkpoint || marked} selected={selected} onSelect={(quest) => savePreference("mylab-active-quest-" + persona, quest)} />}
   </>;
 }
 

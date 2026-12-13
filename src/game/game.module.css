@@ -11,6 +11,13 @@
   gap: 18px;
 }
 
+@media (max-width: 375px) {
+  .stage .zoom {
+    top: auto;
+    bottom: 7px;
+  }
+}
+
 .main {
   border: 1px solid var(--game-line);
   border-radius: 24px;
@@ -81,8 +88,8 @@
   outline-offset: 2px;
 }
 
-.canvas:focus-visible {
-  outline-offset: -3px !important;
+.experience .canvas:focus-visible {
+  outline-offset: -3px;
 }
 
 .zoom {
@@ -460,7 +467,8 @@
 
   .zoom {
     right: 7px;
-    bottom: 7px;
+    top: 7px;
+    bottom: auto;
   }
 
   .toolbar {

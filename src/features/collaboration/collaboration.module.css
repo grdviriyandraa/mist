@@ -40,7 +40,8 @@
 .person small { display: block; font-size: .65rem; color: #506982; font-weight: 560; }
 .memberStatus { white-space: nowrap; color: #536981; font-size: .72rem; }
 .memberStatus[data-online="true"] { color: #086147; }
-.invite, .compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.invite, .compose, .target { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.target label { grid-column: 1 / -1; color: #405d77; font-size: .77rem; font-weight: 650; }
 .invite small { grid-column: 1 / -1; color: #405d77; font-size: .72rem; }
 .thread { min-height: 90px; max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; background: #f0f5f9; }
 .thread > p { margin: 4px; font-size: .78rem; }

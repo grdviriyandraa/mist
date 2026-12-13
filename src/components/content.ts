@@ -9,7 +9,7 @@ export function translate(language: Language, words: Translation) {
 export const campaigns = {
   commuter: { label: ["Gaji pertama", "First salary"], text: ["Bandingkan kos dan komuter. Mulai rencana dari gaji pertamamu.", "Compare rent and your commute. Make a plan for your first salary."], persona: "raka" },
   campus: { label: ["Kampus & komunitas", "Campus & community"], text: ["Bawa rencana hidup mandiri pulang dari sesi komunitas karier.", "Leave the career community session with an independent living plan."], persona: "raka" },
-  together: { label: ["Tata ruang bersama", "Design together"], text: ["Undang pasangan untuk mendesain satu ruang dan menentukan target bersama.", "Invite a partner to design a room and set a shared target."], persona: "naya" },
+  together: { label: ["Tata ruang bersama", "Design together"], text: ["Undang pasangan untuk mendesain satu ruang dan menentukan target bersama.", "Invite a partner to design a room and set a shared target."], persona: "raka" },
   creator: { label: ["Ruang kerja kreator", "A creator’s workspace"], text: ["Tata ruang kerja dan coba rencana yang mengikuti pendapatan proyekmu.", "Design a workspace and try a plan that adapts to project income."], persona: "dimas" },
   employer: { label: ["Program gaji pertama", "First salary programme"], text: ["Buka undangan HR simulasi dan tentukan dana yang ingin kamu sisihkan.", "Open a simulated HR invitation and decide how much to set aside."], persona: "raka" },
 } as const satisfies Record<string, { label: Translation; text: Translation; persona: Persona }>;

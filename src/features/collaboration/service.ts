@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { normalizeRoomItems, roomDepth, roomWidth, startingItems } from "../../game/world";
+import { normalizeRoomItems, roomDepth, roomWidth, templates, type RoomTemplate } from "../../game/world";
 import type { AvatarPresence, RoomResponse, RoomSnapshot } from "./contracts";
 import { readStore, updateStore, type StoredMember, type StoredRoom, type StoreState } from "./storage";
 
@@ -8,7 +8,6 @@ export const sessionSeconds = 1_209_600;
 const sessionLife = sessionSeconds * 1000;
 const inviteLife = 10 * 60_000;
 const onlineWindow = 12_000;
-const goal = 30_000_000;
 
 export class CollaborationError extends Error {
   constructor(readonly status: number, readonly code: string) {
@@ -16,7 +15,8 @@ export class CollaborationError extends Error {
   }
 }
 
-export type VerifiedFinance = { id: string; saved: number };
+export type VerifiedFinance = { projectionId: string };
+type FinanceProjection = (projectionId: string, persona: "raka" | "naya") => Promise<number | null>;
 
 const secret = () => randomBytes(32).toString("base64url");
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -55,9 +55,13 @@ function requireMembership(store: StoreState, token: string, roomId: string, now
 }
 
 function snapshot(room: StoredRoom, member: StoredMember, now: number): RoomSnapshot {
-  const allSharing = room.members.length === 2 && room.members.every(({ shared }) => shared);
+  const proposal = room.goalProposal;
+  const approved = !!proposal && room.members.length === 2 && room.members.every(
+    (person) => proposal.approvedMemberIds.includes(person.id),
+  );
   return {
     id: room.id,
+    template: room.template ?? "kos",
     selfId: member.id,
     revision: room.revision,
     members: room.members.map(({ id, name, role, seenAt, avatar }) => ({
@@ -66,11 +70,8 @@ function snapshot(room: StoredRoom, member: StoredMember, now: number): RoomSnap
     })),
     furniture: room.furniture,
     messages: room.messages,
+    goalProposal: proposal && { ...proposal, approved },
     shareProgress: member.shared ?? false,
-    sharedGoal: allSharing ? {
-      targetIdr: goal,
-      settledIdr: room.members.reduce((sum, person) => sum + (person.settledIdr ?? 0), 0),
-    } : undefined,
   };
 }
 
@@ -90,7 +91,10 @@ function removePartner(room: StoredRoom, partnerId: string) {
   const owner = room.members[0];
   delete owner.shared;
   delete owner.financeId;
-  delete owner.settledIdr;
+  if (room.goalProposal) {
+    room.goalProposal.version = room.revision + 1;
+    room.goalProposal.approvedMemberIds = [];
+  }
 }
 
 function prune(store: StoreState, now: number) {
@@ -146,12 +150,35 @@ function edit(room: StoredRoom, member: StoredMember, request: Record<string, un
   remember(room, operation);
 }
 
-export async function readRoom(rawToken: string | undefined, roomId: string) {
-  const now = Date.now();
-  return readStore((state) => {
-    const { room, member } = requireMembership(state, hash(rawToken ?? ""), id(roomId), now);
-    return { room: snapshot(room, member, now) };
+export async function readRoom(rawToken: string | undefined, roomId: string, readFinance?: FinanceProjection) {
+  const token = hash(rawToken ?? "");
+  const requested = id(roomId);
+  const readCurrent = () => readStore((state) => {
+    const now = Date.now();
+    const { room, member } = requireMembership(state, token, requested, now);
+    const current = snapshot(room, member, now);
+    const eligible = current.goalProposal?.approved && room.members.every((person) => person.shared && person.financeId);
+    const accounts = eligible ? room.members.map((person) => ({
+      memberId: person.id, projectionId: person.financeId!, persona: person.role === "owner" ? "raka" as const : "naya" as const,
+    })) : undefined;
+    const approvalKey = accounts && JSON.stringify([current.goalProposal?.version, accounts]);
+    return { current, accounts, approvalKey };
   });
+  const first = await readCurrent();
+  if (!readFinance || !first.accounts) return { room: first.current };
+  const settled = await Promise.all(first.accounts.map(({ projectionId, persona }) => readFinance(projectionId, persona)));
+  const latest = await readCurrent();
+  if (latest.approvalKey !== first.approvalKey || !latest.current.goalProposal
+    || settled.some((value) => value === null)) return { room: latest.current };
+  return {
+    room: {
+      ...latest.current,
+      sharedGoal: {
+        targetIdr: latest.current.goalProposal.targetIdr,
+        settledIdr: settled.reduce<number>((sum, value) => sum + (value ?? 0), 0),
+      },
+    },
+  };
 }
 
 export async function command(
@@ -177,10 +204,15 @@ export async function command(
           throw new CollaborationError(429, "roomLimit");
         }
         if (Object.keys(store.rooms).length >= 250) throw new CollaborationError(429, "roomLimit");
-        const objects = normalizeRoomItems(request.furniture ?? startingItems);
+        const requestedTemplate = request.template ?? "kos";
+        if (typeof requestedTemplate !== "string" || !Object.hasOwn(templates, requestedTemplate)) {
+          throw new CollaborationError(400, "invalid");
+        }
+        const template = requestedTemplate as RoomTemplate;
+        const objects = normalizeRoomItems(request.furniture ?? templates[template].items);
         if (!objects) throw new CollaborationError(400, "placement");
         room = {
-          id: randomUUID(), revision: 1, expiresAt: now + sessionLife, members: [member],
+          id: randomUUID(), revision: 1, template, expiresAt: now + sessionLife, members: [member],
           furniture: objects.map((item) => ({ ...item, version: 1 })),
           messages: [], operations: [],
         };
@@ -225,16 +257,34 @@ export async function command(
       case "edit":
         edit(room, member, request);
         break;
+      case "proposeTarget": {
+        memberRole(member);
+        const { targetIdr } = request;
+        if (typeof targetIdr !== "number" || !Number.isSafeInteger(targetIdr)
+          || targetIdr < 1 || targetIdr > 1_000_000_000) {
+          throw new CollaborationError(400, "targetAmount");
+        }
+        if (targetIdr !== room.goalProposal?.targetIdr) {
+          room.goalProposal = { version: room.revision + 1, targetIdr, approvedMemberIds: [] };
+        }
+        break;
+      }
+      case "approveTarget": {
+        const proposal = room.goalProposal;
+        if (typeof request.approve !== "boolean") throw new CollaborationError(400, "invalid");
+        if (!proposal || request.version !== proposal.version) throw new CollaborationError(409, "targetChanged");
+        proposal.approvedMemberIds = proposal.approvedMemberIds.filter((memberId) => memberId !== member.id);
+        if (request.approve) proposal.approvedMemberIds.push(member.id);
+        break;
+      }
       case "heartbeat":
         if (request.avatar !== undefined) member.avatar = presence(request.avatar);
-        if (member.shared && member.financeId === finance?.id) member.settledIdr = finance?.saved ?? 0;
         break;
       case "consent":
         if (typeof request.share !== "boolean") throw new CollaborationError(400, "invalid");
         if (request.share && !finance) throw new CollaborationError(409, "finance");
         member.shared = request.share;
-        member.settledIdr = request.share ? finance?.saved : undefined;
-        member.financeId = request.share ? finance?.id : undefined;
+        member.financeId = request.share ? finance?.projectionId : undefined;
         break;
       case "revoke": {
         memberRole(member);

@@ -69,4 +69,31 @@ describe('simulated finance ledger', () => {
     expect(project(state).executable.saving).toBe(100_000)
     expect(() => apply(state, { type: 'save', amount: 200_000, outcome: 'settled' }, 4)).toThrow('insufficient_capacity')
   })
+
+  it('matches illustrative savings options to the selected term and preserves the ledger', () => {
+    const state = approved()
+    const update = { type: 'product', choice: { id: 'housing', months: 24, immediateAccess: false } } as const
+    expect(() => apply(state, { ...update, choice: { ...update.choice, months: 12 } }, 2)).toThrow('product_mismatch')
+    expect(() => apply(state, { ...update, choice: { ...update.choice, immediateAccess: true } }, 2)).toThrow('product_mismatch')
+    const next = apply(state, update, 3)
+    expect(next.product).toEqual(update.choice)
+    expect(next.events).toEqual(state.events)
+    expect(project(next)).toEqual(project(state))
+  })
+
+  it('keeps Dimas’s confirmed project funds and goal after revising uncertain income', () => {
+    const initial = initialState('dimas', 'test-creator')
+    let state = apply(initial, { type: 'approve', expectedVersion: 1, plan: initial.plan }, 1)
+    state = apply(state, { type: 'fund', amount: 1_900_000, source: 'project', outcome: 'pending' }, 2)
+    expect(project(state).confirmedProjectReceipts).toBe(0)
+    state = apply(state, { type: 'resolve', id: 'test-operation-2', outcome: 'settled' }, 3)
+    expect(project(state).confirmedProjectReceipts).toBe(1_900_000)
+    state = apply(state, { type: 'save', amount: 400_000, outcome: 'settled' }, 4)
+    const revised = apply(state, {
+      type: 'approve', expectedVersion: state.plan.version, plan: { ...state.plan, income: 4_200_000, contribution: 200_000 },
+    }, 5)
+    expect(revised.goalId).toBe(state.goalId)
+    expect(revised.events).toEqual(state.events)
+    expect(project(revised)).toEqual(project(state))
+  })
 })

@@ -7,8 +7,8 @@ async function roomState(request: APIRequestContext, roomId: string) {
   return ((await result.json()) as { room: RoomSnapshot }).room;
 }
 
-test("two isolated browser sessions share a private, persistent design and chat", async ({ browser, baseURL }) => {
-  test.setTimeout(75_000);
+test("two isolated browser sessions share a private design, chat and consented goal", async ({ browser, baseURL }) => {
+  test.setTimeout(100_000);
   const ownerContext = await browser.newContext({ baseURL });
   const partnerContext = await browser.newContext({ baseURL });
   const thirdContext = await browser.newContext({ baseURL });
@@ -46,6 +46,24 @@ test("two isolated browser sessions share a private, persistent design and chat"
     await partnerPanel.getByRole("button", { name: /^(Kirim|Send)$/i }).click();
     await expect(ownerPanel.getByRole("log").getByText(message)).toBeVisible();
 
+    await ownerPanel.getByRole("button", { name: /Ajukan target|Propose target/i }).click();
+    await expect(partnerPanel.getByText(/(?:Rp|IDR)\s*30[.,]000[.,]000/)).toBeVisible();
+    const initialTarget = (await roomState(partner.request, roomId)).goalProposal;
+    if (!initialTarget) throw new Error("Shared target was not proposed");
+    await ownerPanel.getByRole("button", { name: /^Setujui target$|^Approve target$/i }).click();
+    await expect(partnerPanel.getByText(/Persetujuan 1\/2|Approvals 1\/2/)).toBeVisible();
+    await ownerPanel.getByRole("spinbutton", { name: /Nominal target|Target amount/i }).fill("32000000");
+    await ownerPanel.getByRole("button", { name: /Perbarui target|Update target/i }).click();
+    await expect(partnerPanel.getByText(/(?:Rp|IDR)\s*32[.,]000[.,]000/)).toBeVisible();
+    const stale = await partner.request.post("/api/collaboration", {
+      data: { action: "approveTarget", roomId, version: initialTarget.version, approve: true },
+    });
+    expect(stale.status()).toBe(409);
+    await ownerPanel.getByRole("button", { name: /^Setujui target$|^Approve target$/i }).click();
+    await partnerPanel.getByRole("button", { name: /^Setujui target$|^Approve target$/i }).click();
+    await expect(ownerPanel.getByText(/Keduanya setuju|Both approved/)).toBeVisible();
+    expect((await roomState(owner.request, roomId)).sharedGoal).toBeUndefined();
+
     const first = await roomState(owner.request, roomId);
     const sofa = first.furniture.find(({ kind }) => kind === "sofa");
     expect(sofa).toBeTruthy();
@@ -63,6 +81,34 @@ test("two isolated browser sessions share a private, persistent design and chat"
     await partner.reload();
     await expect(partnerPanel.getByRole("log").getByText(message)).toBeVisible();
     expect((await roomState(partner.request, roomId)).selfId).toBe(firstPartner.selfId);
+
+    const ownerBank = "/api/finance?persona=raka";
+    const guestBank = "/api/finance?persona=naya";
+    const ownerWallet = await owner.request.get(ownerBank);
+    expect(ownerWallet.ok()).toBeTruthy();
+    const initialPlan = (await ownerWallet.json()).plan;
+    expect((await partner.request.get(guestBank)).ok()).toBeTruthy();
+    const share = { action: "consent", roomId, share: true };
+    expect((await owner.request.post("/api/collaboration", { data: share })).ok()).toBeTruthy();
+    expect((await partner.request.post("/api/collaboration", { data: share })).ok()).toBeTruthy();
+    await expect(partnerPanel.getByText(/Tabungan bersama|Shared savings/i)).toBeVisible();
+
+    await owner.goto("/app/workspace");
+    const operations = [
+      { type: "approve", key: "together-plan", expectedVersion: initialPlan.version, plan: initialPlan },
+      { type: "fund", key: "together-fund", source: "external", amount: 2_000_000, outcome: "settled" },
+      { type: "save", key: "together-save", amount: 500_000, outcome: "settled" },
+    ];
+    for (const data of operations) {
+      const result = await owner.request.post(ownerBank, { data });
+      expect(result.ok(), await result.text()).toBeTruthy();
+    }
+    await expect(partnerPanel.getByText(/(?:Rp|IDR)\s*500[.,]000\s*\//)).toBeVisible();
+    await partnerPanel.getByRole("button", { name: /Cabut izin progres|Revoke progress sharing/i }).click();
+    await expect(partnerPanel.getByText(/Tabungan bersama|Shared savings/i)).toHaveCount(0);
+    expect(await (await owner.request.get(ownerBank)).json()).toMatchObject({ financials: { saved: 500_000 } });
+
+    await owner.goto("/lab/build/raka");
     await ownerPanel.getByRole("button", { name: /Cabut akses|Revoke access/i }).click();
     await expect(partnerPanel.getByRole("alert")).toContainText(/Akses ruang ini sudah berakhir|Access to this room has ended/i);
     expect((await partner.request.get(`/api/collaboration?roomId=${roomId}`)).status()).toBe(403);

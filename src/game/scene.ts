@@ -1,11 +1,12 @@
 import {
   avatarColors, cityBuildings, cityDepth, cityWidth, footprint, landmarks, roomDepth, roomEntrance, roomWidth, trees,
-  type GamePresence, type RoomItem, type Tile,
+  type GamePresence, type RoomItem, type RoomTemplate, type Tile,
 } from "./world";
 
 export const sceneWidth = 1100;
 export const sceneHeight = 670;
 export type ViewMode = "city" | "room";
+export type Gesture = "wave" | "celebrate" | "think";
 type Point = { x: number; y: number };
 type Ink = CanvasRenderingContext2D;
 type Frame = {
@@ -16,12 +17,15 @@ type Frame = {
   direction: Tile;
   moving: boolean;
   cadence: number;
+  gesture: Gesture;
+  gestureMotion: number;
   route: Tile[];
   items: RoomItem[];
   selected?: string;
   ghost?: { item: RoomItem; valid: boolean };
   remote: GamePresence[];
   progress: number;
+  template: RoomTemplate;
 };
 
 const cityView = { x: 550, y: 135, step: 27 };
@@ -116,8 +120,8 @@ function label(ctx: Ink, value: string, x: number, y: number, color: string, siz
 
 function tone(hex: string, amount: number) {
   const n = Number.parseInt(hex.slice(1), 16);
-  const shift = (value: number) => Math.max(0, Math.min(255, value + amount));
-  return `rgb(${shift(n >> 16)},${shift((n >> 8) & 255)},${shift(n & 255)})`;
+  const shift = (value: number) => Math.max(0, Math.min(255, value + amount)).toString(16).padStart(2, "0");
+  return `#${shift(n >> 16)}${shift((n >> 8) & 255)}${shift(n & 255)}`;
 }
 
 function top(ctx: Ink, mode: ViewMode, x: number, y: number, w: number, d: number, z: number, color: string, line?: string) {
@@ -247,18 +251,26 @@ function pin(ctx: Ink, place: (typeof landmarks)[number]) {
   label(ctx, place.marker, p.x, py, "#fff", 13);
 }
 
-function roomLand(ctx: Ink, progress: number) {
+const finishes = {
+  kos: { grain: ["#e4c8a3", "#eccfa8", "#e7cba4", "#dfc09b"], left: "#aebfd0", right: "#dcdfd7" },
+  apartment: { grain: ["#d7bc9e", "#e4c5a5", "#dec1a2", "#d5b596"], left: "#b1b6c7", right: "#e9d9c8" },
+  workspace: { grain: ["#b9bfc4", "#c3c9cc", "#c0c7c9", "#b5bec3"], left: "#a3babc", right: "#e5e5d7" },
+};
+
+function roomLand(ctx: Ink, template: RoomTemplate) {
+  const { grain, left, right } = finishes[template];
   box(ctx, "room", 0, 0, roomWidth, roomDepth, 18, "#b4aa9c", -18);
   for (let x = 0; x < roomWidth; x++) {
     for (let y = 0; y < roomDepth; y++) {
-      const grain = ["#e4c8a3", "#eccfa8", "#e7cba4", "#dfc09b"];
-      top(ctx, "room", x, y, 1.005, 1.005, 0, grain[(x + y * 5) % 4], "#caaa8772");
-      segment(ctx, project("room", x + .06, y + .33), project("room", x + .91, y + .33), "#d7b48c77");
-      segment(ctx, project("room", x + .28, y + .7), project("room", x + .82, y + .7), "#f6dfb599");
+      top(ctx, "room", x, y, 1.005, 1.005, 0, grain[(x + y * 5) % 4], "rgba(117,99,79,.25)");
+      if (template !== "workspace") {
+        segment(ctx, project("room", x + .06, y + .33), project("room", x + .91, y + .33), "#d7b48c77");
+        segment(ctx, project("room", x + .28, y + .7), project("room", x + .82, y + .7), "#f6dfb599");
+      }
     }
   }
-  box(ctx, "room", -.14, -.16, .14, roomDepth + .16, 118, "#aebfd0");
-  box(ctx, "room", 0, -.16, roomWidth, .16, 118, "#dcdfd7");
+  box(ctx, "room", -.14, -.16, .14, roomDepth + .16, 118, left);
+  box(ctx, "room", 0, -.16, roomWidth, .16, 118, right);
   box(ctx, "room", -.09, 0, .09, roomDepth, 10, "#e6e0d3");
   box(ctx, "room", 0, -.09, roomWidth, .09, 10, "#e6e0d3");
   const windowColor = "#a5d1d8";
@@ -267,21 +279,42 @@ function roomLand(ctx: Ink, progress: number) {
     project("room", 8.6, 0, 91), project("room", 5.8, 0, 91)], windowColor, windowFrame, 5);
   segment(ctx, project("room", 7.2, .01, 33), project("room", 7.2, .01, 90), windowFrame, 4);
   segment(ctx, project("room", 5.81, .01, 62), project("room", 8.59, .01, 62), windowFrame, 4);
+  polygon(ctx, [project("room", 0, 3.15, 48), project("room", 0, 4.45, 48),
+    project("room", 0, 4.45, 90), project("room", 0, 3.15, 90)], "#f1d79d", "#e9f1ee", 5);
+  const art = project("room", .017, 3.8, 70);
+  ellipse(ctx, art.x, art.y, 10, 12, "#e3a66f");
+  top(ctx, "room", roomEntrance.x, roomEntrance.y, 1, 1, 1, "#b29e90", "#ddcabb");
+}
+
+function roomProgress(ctx: Ink, progress: number) {
   for (let i = 0; i < 4; i++) {
     const light = project("room", 6.1 + i * .72, .02, 105);
     const earned = progress >= (i + 1) * 25;
     ellipse(ctx, light.x, light.y, earned ? 7 : 5, earned ? 7 : 5, earned ? "#edb963" : "#b4bfba");
     if (earned) ellipse(ctx, light.x, light.y, 3.3, 3.3, "#ffefb7");
   }
-  polygon(ctx, [project("room", 0, 3.15, 48), project("room", 0, 4.45, 48),
-    project("room", 0, 4.45, 90), project("room", 0, 3.15, 90)], "#f1d79d", "#e9f1ee", 5);
-  const art = project("room", .017, 3.8, 70);
-  ellipse(ctx, art.x, art.y, 10, 12, "#e3a66f");
   segment(ctx, project("room", .01, 1, 96), project("room", .01, 2.7, 96), "#849ba9", 6);
   if (progress > 0) {
     segment(ctx, project("room", .03, 1, 96), project("room", .03, 1 + 1.7 * progress / 100, 96), "#eec782", 6);
   }
-  top(ctx, "room", roomEntrance.x, roomEntrance.y, 1, 1, 1, "#b29e90", "#ddcabb");
+}
+
+const grounds = new Map<RoomTemplate | "city", HTMLCanvasElement>();
+
+function drawGround(ctx: Ink, mode: ViewMode, template: RoomTemplate) {
+  const key = mode === "city" ? "city" : template;
+  let layer = grounds.get(key);
+  if (!layer) {
+    layer = document.createElement("canvas");
+    layer.width = sceneWidth;
+    layer.height = sceneHeight;
+    const ground = layer.getContext("2d");
+    if (!ground) return;
+    if (mode === "city") cityLand(ground);
+    else roomLand(ground, template);
+    grounds.set(key, layer);
+  }
+  ctx.drawImage(layer, 0, 0);
 }
 
 function piece(ctx: Ink, item: RoomItem) {
@@ -316,10 +349,28 @@ function piece(ctx: Ink, item: RoomItem) {
     ellipse(ctx, p.x, p.y - 45, 17, 4, tone(color, 16));
     return;
   }
-  if (item.kind === "table") {
+  if (item.kind === "table" || item.kind === "desk") {
     for (const ox of [.05, w - .17]) for (const oy of [.05, d - .17]) block(ox, oy, .12, .12, 29, "#97704f");
     block(0, 0, w, d, 8, color, 29);
-    block(w * .58, d * .32, .22, .3, 4, "#f3ddd1", 37);
+    if (item.kind === "desk") {
+      block(w * .24, d * .28, w * .31, d * .33, 4, "#ced3d7", 37);
+      block(w * .24, d * .29, isY ? w * .31 : .08, isY ? .08 : d * .33, 17, "#576675", 40);
+      block(w * .72, d * .38, .15, .16, 6, "#e9b67d", 37);
+    } else block(w * .58, d * .32, .22, .3, 4, "#f3ddd1", 37);
+    return;
+  }
+  if (item.kind === "cabinet") {
+    block(0, 0, w, d, 54, color);
+    block(.06, .06, w - .12, d - .12, 4, tone(color, 15), 54);
+    const handle = project("room", x + w * .52, y + d + .11, 28);
+    segment(ctx, { x: handle.x, y: handle.y - 5 }, { x: handle.x, y: handle.y + 5 }, "#e9dccc", 3);
+    return;
+  }
+  if (item.kind === "stool") {
+    for (const ox of [w * .27, w * .67]) for (const oy of [d * .27, d * .67]) block(ox, oy, .12, .12, 19, "#9e805e");
+    const p = project("room", x + width / 2, y + depth / 2, 20);
+    ellipse(ctx, p.x, p.y + 2, w * 27, d * 15, tone(color, -14));
+    ellipse(ctx, p.x, p.y - 3, w * 27, d * 15, color);
     return;
   }
   if (item.kind === "shelf") {
@@ -352,13 +403,15 @@ function piece(ctx: Ink, item: RoomItem) {
   }
 }
 
-function avatar(ctx: Ink, mode: ViewMode, person: GamePresence, tick: number, direction: Tile, ghost = false) {
+function avatar(ctx: Ink, mode: ViewMode, person: GamePresence, tick: number, direction: Tile,
+  ghost = false, gesture: Gesture = "wave", gestureMotion = 0) {
   const p = project(mode, person.x + .5, person.y + .5);
   const outfit = avatarColors[person.avatar] ?? avatarColors[0];
   const skin = ["#bc815e", "#b67b60", "#926247", "#d7a581"][person.avatar] ?? "#bc815e";
   const dx = direction.x - direction.y;
   const back = direction.x + direction.y < 0;
   const sway = Math.sin(tick) * 5;
+  const hand = Math.sin(gestureMotion) * 5;
   ctx.save();
   ctx.translate(p.x, p.y);
   const multiplier = mode === "room" ? 1.31 : 1;
@@ -367,8 +420,11 @@ function avatar(ctx: Ink, mode: ViewMode, person: GamePresence, tick: number, di
   if (ghost) ellipse(ctx, 0, 1, 18, 8, "rgba(33,113,144,.28)");
   segment(ctx, { x: -5, y: -12 }, { x: -5 - sway, y: -1 }, "#39495d", 5);
   segment(ctx, { x: 5, y: -12 }, { x: 5 + sway, y: -1 }, "#39495d", 5);
-  segment(ctx, { x: -9, y: -25 }, { x: -12 + sway, y: person.emote ? -38 : -13 }, skin, 4);
-  segment(ctx, { x: 9, y: -25 }, { x: 12 - sway, y: -13 }, skin, 4);
+  const leftHand = person.emote && gesture !== "think" ? { x: -17 + hand, y: -39 } : { x: -12 + sway, y: -13 };
+  const rightHand = person.emote && gesture === "celebrate" ? { x: 16 - hand, y: -40 }
+    : person.emote && gesture === "think" ? { x: 6, y: -36 } : { x: 12 - sway, y: -13 };
+  segment(ctx, { x: -9, y: -25 }, leftHand, skin, 4);
+  segment(ctx, { x: 9, y: -25 }, rightHand, skin, 4);
   ctx.fillStyle = outfit;
   ctx.beginPath();
   ctx.roundRect(-10, -31, 20, 21, 6);
@@ -382,7 +438,7 @@ function avatar(ctx: Ink, mode: ViewMode, person: GamePresence, tick: number, di
   }
   if (person.emote) {
     ellipse(ctx, 14, -66, 12, 11, "#fff5d4");
-    label(ctx, "✦", 14, -66, "#9b5a18", 13);
+    label(ctx, gesture === "think" ? "…" : gesture === "celebrate" ? "✺" : "✦", 14, -66, "#9b5a18", 13);
   }
   if (person.label) {
     const text = person.label.slice(0, 20);
@@ -406,12 +462,12 @@ export function drawScene(ctx: Ink, frame: Frame) {
   ctx.scale(zoom, zoom);
   ctx.translate(-sceneWidth / 2, -sceneHeight / 2);
   const depth: { z: number; draw: () => void }[] = [];
+  drawGround(ctx, mode, frame.template);
   if (mode === "city") {
-    cityLand(ctx);
     for (const b of cityBuildings) depth.push({ z: b.x + b.y + b.w + b.d - .05, draw: () => building(ctx, b) });
     for (const t of trees) depth.push({ z: t.x + t.y + 1, draw: () => tree(ctx, t) });
   } else {
-    roomLand(ctx, frame.progress);
+    roomProgress(ctx, frame.progress);
     for (const item of items) {
       const { width, depth: d } = footprint(item);
       if (item.id === selected) top(ctx, "room", item.x, item.y, width, d, 2, "#76a7d26b", "#2d6aa2");
@@ -423,7 +479,8 @@ export function drawScene(ctx: Ink, frame: Frame) {
     const p = project(mode, point.x + .5, point.y + .5, 2);
     ellipse(ctx, p.x, p.y, 4.5, 3.1, "#fffdf2a9");
   }
-  depth.push({ z: player.x + player.y + 1, draw: () => avatar(ctx, mode, player, frame.moving ? frame.cadence : 0, frame.direction) });
+  depth.push({ z: player.x + player.y + 1, draw: () => avatar(ctx, mode, player, frame.moving ? frame.cadence : 0,
+    frame.direction, false, frame.gesture, frame.gestureMotion) });
   for (const r of remote) depth.push({ z: r.x + r.y + 1, draw: () => avatar(ctx, mode, r, 0, { x: 1, y: 0 }, true) });
   depth.sort((a, b) => a.z - b.z).forEach(({ draw }) => draw());
   if (mode === "city") for (const place of landmarks) pin(ctx, place);

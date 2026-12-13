@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -25,7 +25,11 @@ const schema = `
     persona TEXT NOT NULL,
     state TEXT NOT NULL,
     PRIMARY KEY (session_id, persona)
-  )
+  );
+  CREATE TABLE IF NOT EXISTS mist_finance_projections (
+    projection_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL
+  );
 `
 
 function localDatabase() {
@@ -101,21 +105,49 @@ async function operate(sessionId: string, persona: Persona, payload?: unknown) {
   }
 }
 
-export async function readFinanceProgress(sessionId: string, persona: Persona) {
-  const sql = 'SELECT state FROM mist_finance_sessions WHERE session_id=$1 AND persona=$2'
+async function readProgress(sql: string, identity: string, persona: Persona) {
   const row = process.env.DATABASE_URL
-    ? (await onlineDatabase(process.env.DATABASE_URL)).query<{ state: string }>(sql, [sessionId, persona]).then((result) => result.rows[0])
-    : localDatabase().prepare(sql.replace('$1', '?').replace('$2', '?')).get(sessionId, persona)
+    ? (await onlineDatabase(process.env.DATABASE_URL)).query<{ state: string }>(sql, [identity, persona]).then((result) => result.rows[0])
+    : localDatabase().prepare(sql.replace('$1', '?').replace('$2', '?')).get(identity, persona)
   const result = await row
   if (!result) return null
   const { saved, target } = project(JSON.parse(String(result.state)) as FinanceState)
   return { saved, target }
 }
 
+export function readFinanceProgress(sessionId: string, persona: Persona) {
+  return readProgress('SELECT state FROM mist_finance_sessions WHERE session_id=$1 AND persona=$2', sessionId, persona)
+}
+
+export function financeProjectionId(sessionId: string) {
+  return createHash('sha256').update('mist-finance-projection:').update(sessionId).digest('hex')
+}
+
+export async function registerFinanceProjection(sessionId: string) {
+  if (!financeSessionId(sessionId)) throw new Error('Invalid finance session.')
+  const projectionId = financeProjectionId(sessionId)
+  if (process.env.DATABASE_URL) {
+    const db = await onlineDatabase(process.env.DATABASE_URL)
+    await db.query('INSERT INTO mist_finance_projections VALUES ($1, $2) ON CONFLICT DO NOTHING', [projectionId, sessionId])
+  } else {
+    localDatabase().prepare('INSERT OR IGNORE INTO mist_finance_projections VALUES (?, ?)').run(projectionId, sessionId)
+  }
+  return projectionId
+}
+
+export function readFinanceProgressByProjectionId(projectionId: string, persona: Persona) {
+  if (!/^[a-f0-9]{64}$/.test(projectionId)) return Promise.resolve(null)
+  return readProgress(`
+    SELECT s.state FROM mist_finance_projections p
+    JOIN mist_finance_sessions s ON s.session_id=p.session_id
+    WHERE p.projection_id=$1 AND s.persona=$2
+  `, projectionId, persona)
+}
+
 export async function financeSnapshot(sessionId: string, persona: Persona, payload?: unknown) {
   const state = await operate(sessionId, persona, payload)
-  const { persona: owner, scenarioId, goalId, accountId, plan, approvedPlan, blend, events } = state
-  return { owner, scenarioId, goalId, accountId, plan, approvedPlan, blend, events, financials: project(state) }
+  const { persona: owner, scenarioId, goalId, accountId, plan, approvedPlan, blend, events, product } = state
+  return { owner, scenarioId, goalId, accountId, plan, approvedPlan, blend, events, product, financials: project(state) }
 }
 
 export type FinanceSnapshot = Awaited<ReturnType<typeof financeSnapshot>>

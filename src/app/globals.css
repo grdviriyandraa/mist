@@ -97,6 +97,19 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .room-together { margin-top: 18px; scroll-margin-top: 16px; }
 .room-together > summary { cursor: pointer; font-weight: 850; padding: 10px 0; }
 .room-together > summary svg { vertical-align: middle; margin-inline: 4px 8px; }
+.room-templates { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.room-templates [aria-current] { background: var(--moss); border-color: #a0b9a5; }
+.quest-journal { margin-top: 20px; }
+.quest-next { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.quest-next p { margin-bottom: 0; }
+.quest-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.quest-card { display: flex; flex-direction: column; min-width: 0; }
+.quest-card h3 { margin: 0 0 6px; font-size: 16px; }
+.quest-card-actions { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; }
+.quest-status { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 760; color: #3d584d; }
+.quest-status[data-status="pending"], .quest-status[data-status="review"] { color: #875322; }
+.quest-status[data-status="completed"] { color: #216045; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
 .bank-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 16px; margin-bottom: 8px; }
 .bank-scenario { margin-right: auto; }
 .stage-select { padding: 10px; border-radius: 8px; background: var(--white); border: 1px solid var(--line); color: var(--ink); }
@@ -125,7 +138,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   .hero-intro { margin: 13px 0 18px; }
   .hero-visual { min-height: 0; aspect-ratio: 1.52; }
   .image-pin { bottom: 9px; left: 9px; }
-  .home-shortcuts, .campaign-grid, .journey-grid { grid-template-columns: 1fr; gap: 8px; }
+  .home-shortcuts, .campaign-grid, .journey-grid, .quest-cards { grid-template-columns: 1fr; gap: 8px; }
   .shortcut { min-height: 71px; padding: 11px; }
   .home-campaigns, .page-heading { flex-wrap: wrap; }
   .page-heading .button { margin-bottom: 2px; }

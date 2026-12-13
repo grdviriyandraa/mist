@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
-import type { Language, RoomItem } from "../../game/world";
+import type { Language, RoomItem, RoomTemplate } from "../../game/world";
 import { useCollaboration, type CollaborationController } from "./use-collaboration";
 import styles from "./collaboration.module.css";
 
@@ -19,7 +19,10 @@ const copy = {
     people: "Anggota", messages: "Percakapan privat", empty: "Mulai percakapan dengan pasanganmu.",
     chat: "Pesan untuk pasangan", send: "Kirim", self: "Kamu", online: "Aktif", away: "Tidak aktif",
     privacy: "Izin progres tabungan", share: "Bagikan progres simulasi", hide: "Cabut izin progres",
-    privacyDetail: "Ringkasan bersama tampil setelah kalian berdua mengizinkan.",
+    privacyDetail: "Ringkasan tampil setelah target disetujui dan kalian berdua mengizinkan berbagi progres.",
+    goal: "Target bersama", goalAmount: "Nominal target (Rp)", propose: "Ajukan target", revise: "Perbarui target",
+    pendingGoal: "Menunggu usulan target dari pemilik ruang.", goalApproved: "Keduanya setuju",
+    approval: "Persetujuan", approve: "Setujui target", withdraw: "Tarik persetujuan",
     balance: "Tabungan bersama", leave: "Keluar ruang", close: "Tutup ruang", revoke: "Cabut akses",
     closeLabel: "Tutup ruang bersama dan akhiri akses pasangan?", leaveLabel: "Keluar dari ruang bersama?",
     cancel: "Batal", continue: "Konfirmasi", waiting: "Menunggu pasangan…", bank: "Buka bank simulasi",
@@ -33,6 +36,8 @@ const copy = {
       unavailable: "Ruang belum tersambung. Coba lagi setelah koneksi kembali.",
       finance: "Buka bank simulasi untuk persona ruangmu, lalu coba bagikan progres lagi.",
       busy: "Perubahan sebelumnya masih disimpan. Coba lagi sebentar.",
+      targetAmount: "Masukkan nominal target dari Rp1 hingga Rp1 miliar.",
+      targetChanged: "Target baru saja berubah. Tinjau nominal terbaru sebelum menyetujui.",
     },
   },
   en: {
@@ -45,7 +50,10 @@ const copy = {
     people: "Members", messages: "Private conversation", empty: "Start a conversation with your partner.",
     chat: "Message your partner", send: "Send", self: "You", online: "Online", away: "Away",
     privacy: "Savings visibility", share: "Share simulated progress", hide: "Revoke progress sharing",
-    privacyDetail: "Your shared summary appears after both of you opt in.",
+    privacyDetail: "Your summary appears after you both approve the target and opt in to sharing.",
+    goal: "Shared target", goalAmount: "Target amount (Rp)", propose: "Propose target", revise: "Update target",
+    pendingGoal: "Waiting for the room owner to propose a target.", goalApproved: "Both approved",
+    approval: "Approvals", approve: "Approve target", withdraw: "Withdraw approval",
     balance: "Shared savings", leave: "Leave room", close: "Close room", revoke: "Revoke access",
     closeLabel: "Close this shared room and end your partner’s access?", leaveLabel: "Leave this shared room?",
     cancel: "Cancel", continue: "Confirm", waiting: "Waiting for a partner…", bank: "Open simulated bank",
@@ -59,6 +67,8 @@ const copy = {
       unavailable: "The room is disconnected. Try again when the connection returns.",
       finance: "Open the simulated bank for your room persona, then try sharing progress again.",
       busy: "The previous change is still saving. Try again in a moment.",
+      targetAmount: "Enter a target from Rp1 to Rp1 billion.",
+      targetChanged: "The target just changed. Review the latest amount before approving.",
     },
   },
 } as const;
@@ -68,6 +78,7 @@ type PanelProps = {
   inviteToken?: string;
   controller?: CollaborationController;
   initialFurniture?: RoomItem[];
+  initialTemplate?: RoomTemplate;
   onOpenBank?: () => void;
 };
 
@@ -81,22 +92,27 @@ function StandalonePanel(props: PanelProps) {
   return <Panel {...props} controller={control} />;
 }
 
-function Panel({ language, inviteToken, controller: control, initialFurniture, onOpenBank }: PanelProps & {
+function Panel({ language, inviteToken, controller: control, initialFurniture, initialTemplate, onOpenBank }: PanelProps & {
   controller: CollaborationController;
 }) {
   const t = copy[language];
   const [name, setName] = useState(inviteToken ? "Naya" : "Raka");
   const [message, setMessage] = useState("");
+  const [targetDraft, setTargetDraft] = useState<string>();
   const [copied, setCopied] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const nameId = useId();
   const chatId = useId();
+  const targetId = useId();
   const { room, notice, busy } = control;
   const members = room?.members ?? [];
   const me = members.find(({ id }) => id === room?.selfId);
   const others = members.filter(({ id }) => id !== room?.selfId);
   const owner = me?.role === "owner";
   const messages = room?.messages ?? [];
+  const proposal = room?.goalProposal;
+  const currentTarget = targetDraft ?? String(proposal?.targetIdr ?? 30_000_000);
+  const approvedByMe = me && proposal?.approvedMemberIds.includes(me.id);
   const error = t.errors[notice as keyof typeof t.errors];
   const money = new Intl.NumberFormat(language === "id" ? "id-ID" : "en-ID", {
     style: "currency", currency: "IDR", maximumFractionDigits: 0,
@@ -129,7 +145,7 @@ function Panel({ language, inviteToken, controller: control, initialFurniture, o
           <form className={styles.entry} onSubmit={(event) => {
             event.preventDefault();
             if (inviteToken) void control.accept(name);
-            else void control.create(name, initialFurniture);
+            else void control.create(name, initialFurniture, initialTemplate);
           }}>
             <label htmlFor={nameId}>{t.name}</label>
             <input id={nameId} value={name} onChange={(event) => setName(event.target.value)} maxLength={26} required />
@@ -187,6 +203,33 @@ function Panel({ language, inviteToken, controller: control, initialFurniture, o
               <input id={chatId} placeholder={t.chat} maxLength={280} value={message} onChange={(event) => setMessage(event.target.value)} />
               <button className={styles.primary} disabled={busy || !message.trim()}>{t.send}</button>
             </form>
+          </div>
+          <div className={styles.privacy}>
+            <h3>{t.goal}</h3>
+            {proposal ? (
+              <p className={styles.goal}>
+                <strong>{money.format(proposal.targetIdr)}</strong>
+                {proposal.approved ? t.goalApproved : `${t.approval} ${proposal.approvedMemberIds.length}/2`}
+              </p>
+            ) : !owner && <p>{t.pendingGoal}</p>}
+            {owner && (
+              <form className={styles.target} onSubmit={async (event) => {
+                event.preventDefault();
+                if (await control.proposeTarget(Number(currentTarget))) setTargetDraft(undefined);
+              }}>
+                <label htmlFor={targetId}>{t.goalAmount}</label>
+                <input id={targetId} type="number" inputMode="numeric" min={1} max={1_000_000_000} step={1}
+                  value={currentTarget} onChange={(event) => setTargetDraft(event.target.value)} required />
+                <button type="submit" disabled={busy || Number(currentTarget) === proposal?.targetIdr}>
+                  {proposal ? t.revise : t.propose}
+                </button>
+              </form>
+            )}
+            {proposal && (
+              <button type="button" disabled={busy} onClick={() => void control.approveTarget(proposal.version, !approvedByMe)}>
+                {approvedByMe ? t.withdraw : t.approve}
+              </button>
+            )}
           </div>
           <div className={styles.privacy}>
             <h3>{t.privacy}</h3>

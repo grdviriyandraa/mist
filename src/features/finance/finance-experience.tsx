@@ -7,8 +7,8 @@ import {
   ArrowDownLeft, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, Banknote, Check,
   ChevronRight, CircleAlert, Clock3, Compass, House, ListChecks, Plus, ReceiptText, ShieldCheck, Sparkles, Target, Wallet, X,
 } from 'lucide-react'
-import { bills, capacity, matchBlend, personas } from './model'
-import type { EventKind, FinanceOperation, IncomeSource, LedgerEvent, Outcome, Persona, Plan, Style } from './model'
+import { bills, capacity, matchBlend, personas, suitableProduct } from './model'
+import type { EventKind, FinanceOperation, IncomeSource, LedgerEvent, Outcome, Persona, Plan, ProductChoice, ProductId, Style } from './model'
 import type { FinanceSnapshot } from './store'
 import styles from './finance.module.css'
 
@@ -39,6 +39,12 @@ const styleDescriptions = {
   business: ['Merencanakan pendapatan bervariasi', 'Plan for variable income'],
 } satisfies Record<Style, [string, string]>
 
+const productOptions = {
+  reserve: { name: ['Cadangan likuid', 'Liquid reserve'], detail: ['Akses cepat untuk kebutuhan mendadak.', 'Quick access for unexpected costs.'] },
+  flexible: { name: ['Tabungan fleksibel', 'Flexible savings'], detail: ['Rencana mulai tiga bulan dengan setoran yang bisa ditinjau kembali.', 'A plan of at least three months with adjustable contributions.'] },
+  housing: { name: ['Persiapan hunian', 'Housing preparation'], detail: ['Ilustrasi rencana setidaknya 24 bulan untuk target hunian.', 'An illustrative plan of at least 24 months for a housing goal.'] },
+} satisfies Record<ProductId, { name: [string, string]; detail: [string, string] }>
+
 const sourceNames: Record<IncomeSource, [string, string]> = {
   external: ['Transfer dari rekening lain', 'Transfer from another account'],
   salary: ['Gaji terkonfirmasi', 'Confirmed salary'],
@@ -62,6 +68,7 @@ const errorMessages: Record<string, [string, string]> = {
   bill_in_progress: ['Tagihan ini sudah dibayar atau masih diproses.', 'This bill is paid or already in progress.'],
   operation_conflict: ['Permintaan ini sudah pernah digunakan. Muat ulang lalu coba lagi.', 'This request ID was already used. Reload and try again.'],
   plan_changed: ['Rencana telah berubah di tab lain. Muat ulang sebelum menyetujui.', 'The plan changed in another tab. Reload before approving.'],
+  product_mismatch: ['Pilihan tabungan perlu disesuaikan dengan jangka waktu atau kebutuhan akses.', 'Choose savings that fit the time horizon and access requirements.'],
   invalid_request: ['Periksa nominal dan pilih tindakan yang tersedia.', 'Check the amount and select an available action.'],
   unavailable: ['Layanan simulasi belum dapat diakses. Coba lagi.', 'The simulation service is unavailable. Try again.'],
 }
@@ -80,7 +87,9 @@ function operationKey() {
 }
 
 async function requestFinance(persona: Persona, options?: RequestInit): Promise<FinanceSnapshot> {
-  const response = await fetch(`/api/finance?persona=${persona}`, { cache: 'no-store', ...options })
+  const timeout = AbortSignal.timeout(20_000)
+  const signal = options?.signal ? AbortSignal.any([timeout, options.signal]) : timeout
+  const response = await fetch(`/api/finance?persona=${persona}`, { cache: 'no-store', ...options, signal })
   const result = await response.json() as FinanceSnapshot | { error: string }
   if (!response.ok) throw new Error('error' in result ? result.error : 'unavailable')
   return result as FinanceSnapshot
@@ -250,11 +259,16 @@ export default function FinanceExperience({ language, onOpenLab, onProgress, ini
               )} />
             )}
             {view === 'goals' && (
-              <Goal key={data.accountId} data={data} language={language} busy={busy} onReview={(amount, outcome) => review(
+              <><Goal key={data.accountId} data={data} language={language} busy={busy} onReview={(amount, outcome) => review(
                 { type: 'save', amount, outcome },
                 t('Tinjau setoran tujuan', 'Review goal contribution'),
                 t(`${money(amount)} · ${statuses[outcome][0]}. Progres mengikuti setoran yang berhasil.`, `${money(amount)} · ${statuses[outcome][1]}. Progress follows settled contributions.`),
               )} />
+              <ProductPanel key={data.accountId + '-product'} data={data} language={language} busy={busy} onReview={(choice) => review(
+                { type: 'product', choice },
+                t('Simpan pilihan tabungan ilustratif', 'Save the illustrative savings choice'),
+                t(...productOptions[choice.id].name),
+              )} /></>
             )}
           </>}
           {view !== 'blend' && view !== 'plan' && (
@@ -283,7 +297,11 @@ function Workspace({ data, language, names, onNavigate }: BaseProps & { names: R
   const t = (id: string, en: string) => language === 'id' ? id : en
   const { financials, owner } = data
   const money = (value: number) => formatMoney(value, language)
-  const next = !data.approvedPlan ? 'plan' : !financials.funded ? 'fund' : financials.outstanding ? 'payments' : 'goals'
+  const next = !data.approvedPlan
+    ? 'plan' : !financials.funded
+      ? 'fund' : financials.outstanding
+        ? 'payments' : owner === 'dimas' && financials.saved > 0
+          ? 'plan' : 'goals'
   return <>
     <div className={styles.overviewGrid}>
       <div className={styles.balanceCard}>
@@ -313,6 +331,14 @@ function Workspace({ data, language, names, onNavigate }: BaseProps & { names: R
       <div><strong>{t('Langkah berikutnya', 'Next step')}</strong><span>{t('Lanjutkan perjalanan finansialmu.', 'Continue your financial journey.')}</span></div>
       <button type="button" className={styles.primary} onClick={() => onNavigate(next)}>{names[next]} <ChevronRight size={17} aria-hidden="true" /></button>
     </div>
+    {owner === 'dimas' && <div className={styles.panel}>
+      <h2>{t('Arus kas kreator', 'Creator cash flow')}</h2>
+      <div className={styles.estimate}>
+        <div><span>{t('Perkiraan pendapatan bulanan', 'Projected monthly income')}</span><strong>{money(data.plan.income)}</strong></div>
+        <div><span>{t('Penerimaan proyek terkonfirmasi', 'Confirmed project receipts')}</span><strong>{money(financials.confirmedProjectReceipts)}</strong></div>
+      </div>
+      <p>{t('Sisakan dana untuk kebutuhan dan buffer. Tinjau ulang kontribusi setelah proyeksi proyek berubah.', 'Set aside essentials and a reserve. Review your contribution when project projections change.')}</p>
+    </div>}
   </>
 }
 
@@ -369,11 +395,14 @@ function PlanPanel({ data, language, busy, onApprove }: BaseProps & { busy: bool
   })
   const plan = capacity(draft.income, draft.expenses, 0, draft.buffer, draft.contribution)
   const [costs, setCosts] = useState({ current: 3_800_000, future: 4_500_000 })
+  const creator = data.owner === 'dimas'
   const gap = Math.max(0, costs.future - costs.current)
   const headroom = Math.max(0, draft.income - draft.expenses - draft.buffer)
   const rehearsal = Math.min(gap, headroom, draft.contribution)
   const fields: [keyof Draft, string, number?][] = [
-    ['income', t('Estimasi penghasilan bulanan', 'Estimated monthly income')],
+    ['income', creator
+      ? t('Proyeksi pendapatan bulanan', 'Projected monthly income')
+      : t('Estimasi penghasilan bulanan', 'Estimated monthly income')],
     ['expenses', t('Kebutuhan dan tagihan', 'Essentials and obligations')],
     ['buffer', t('Buffer likuid', 'Liquid reserve')],
     ['contribution', t('Kontribusi yang diinginkan', 'Desired contribution')],
@@ -384,9 +413,20 @@ function PlanPanel({ data, language, busy, onApprove }: BaseProps & { busy: bool
       {data.approvedPlan && <span className={styles.tag}>{t('Disetujui', 'Approved')} v{data.approvedPlan.version}</span>}
     </div>
     <p>{t('Penghasilan di sini adalah estimasi perencanaan. Saldo akun berubah melalui transaksi simulasi yang berhasil.', 'Income here is a planning estimate. The account balance changes through settled simulated transactions.')}</p>
+    {creator && <div className={styles.creatorHint}>
+      <Sparkles size={17} aria-hidden="true" />
+      <div>
+        <strong>{t('Playbook pendapatan tidak tetap', 'Variable-income playbook')}</strong>
+        <p>{t('Catat penerimaan hanya setelah proyek dibayar. Jika proyeksi bulan ini turun, tinjau kontribusi dan pertahankan kebutuhan pokok.', 'Record a receipt once the project is paid. If monthly income projections fall, review the contribution and protect essentials.')}</p>
+      </div>
+    </div>}
     <div className={styles.fieldGrid}>
       {fields.map(([key, label, min]) => <MoneyField key={key} name={label} value={draft[key]} min={min} onChange={(value) => setDraft((previous) => ({ ...previous, [key]: value }))} />)}
     </div>
+    {creator && <button type="button" className={styles.secondary}
+      onClick={() => setDraft((previous) => ({ ...previous, income: 4_200_000 }))}>
+      {t('Uji proyeksi turun ke Rp4.200.000', 'Try a lower Rp4,200,000 projection')}
+    </button>}
     <div className={styles.estimate}>
       <div><span>{t('Perkiraan kontribusi layak', 'Estimated affordable saving')}</span><strong>{money(plan.saving)}</strong></div>
       <div><span>{t('Perkiraan kekurangan likuiditas', 'Estimated liquidity shortfall')}</span><strong>{money(plan.shortfall)}</strong></div>
@@ -418,6 +458,10 @@ function Funding({ data, language, busy, onReview }: BaseProps & { busy: boolean
   return <form className={styles.panel} onSubmit={(event) => { event.preventDefault(); onReview(amount, source, outcome) }}>
     <h2>{t('Sumber dana', 'Source of funds')}</h2>
     <p>{t('Pilih penerimaan terkonfirmasi dan nominal yang ingin dialokasikan ke dompet simulasi.', 'Choose a confirmed receipt and the amount to allocate to the demo wallet.')}</p>
+    {data.owner === 'dimas' && <div className={styles.estimate}>
+      <div><span>{t('Perkiraan pendapatan bulanan', 'Projected monthly income')}</span><strong>{formatMoney(data.plan.income, language)}</strong></div>
+      <div><span>{t('Penerimaan proyek terkonfirmasi', 'Confirmed project receipts')}</span><strong>{formatMoney(data.financials.confirmedProjectReceipts, language)}</strong></div>
+    </div>}
     <label className={styles.field}>{t('Jenis penerimaan', 'Income source')}
       <select value={source} onChange={(event) => setSource(event.target.value as IncomeSource)}>
         {(Object.keys(sourceNames) as IncomeSource[]).map((item) => <option key={item} value={item}>{t(...sourceNames[item])}</option>)}
@@ -483,6 +527,42 @@ function Goal({ data, language, busy, onReview }: BaseProps & { busy: boolean; o
     </div>
     <button type="submit" className={styles.primary} disabled={!data.approvedPlan || busy}>{t('Tinjau setoran', 'Review contribution')} <ArrowRight size={16} aria-hidden="true" /></button>
   </form>
+}
+
+function ProductPanel({ data, language, busy, onReview }: BaseProps & { busy: boolean; onReview: (choice: ProductChoice) => void }) {
+  const t = (id: string, en: string) => language === 'id' ? id : en
+  const [months, setMonths] = useState(data.product?.months ?? 12)
+  const [immediateAccess, setImmediateAccess] = useState(data.product?.immediateAccess ?? false)
+  const [selected, setSelected] = useState<ProductId | null>(data.product?.id ?? null)
+  const available = (id: ProductId) => suitableProduct({ id, months, immediateAccess })
+  return <details className={styles.panel}>
+    <summary>{t('Pilihan tabungan ilustratif', 'Illustrative savings choices')}</summary>
+    <div className={styles.productBody}>
+      <p>{t('Pilih profil tabungan untuk tujuan simulasi berdasarkan jangka waktu dan kebutuhan akses dana.', 'Choose a savings profile for the simulated goal based on time horizon and access needs.')}</p>
+      <div className={styles.fieldGrid}>
+        <label className={styles.field}>{t('Jangka waktu tujuan', 'Goal time horizon')}
+          <select value={months} onChange={(event) => setMonths(Number(event.target.value))}>
+            {[1, 3, 12, 24].map((value) => <option key={value} value={value}>{value} {t('bulan', 'months')}</option>)}
+          </select>
+        </label>
+        <label className={styles.check}><input type="checkbox" checked={immediateAccess} onChange={(event) => setImmediateAccess(event.target.checked)} /> {t('Saya perlu akses dana cepat', 'I need quick access to funds')}</label>
+      </div>
+      <div className={styles.productGrid}>
+        {(Object.keys(productOptions) as ProductId[]).map((id) => {
+          const eligible = available(id)
+          return <button type="button" key={id} className={`${styles.choice} ${selected === id && eligible ? styles.selected : ''}`}
+            aria-pressed={selected === id && eligible} disabled={!eligible} onClick={() => setSelected(id)}>
+            <strong>{t(...productOptions[id].name)}</strong>
+            <small>{t(...productOptions[id].detail)}</small>
+            {!eligible && <small>{t('Di luar kriteria pilihan', 'Outside selected criteria')}</small>}
+          </button>
+        })}
+      </div>
+      {data.product && <p>{t('Pilihan tersimpan', 'Saved choice')} · <strong>{t(...productOptions[data.product.id].name)}</strong></p>}
+      <button type="button" className={styles.secondary} disabled={!selected || !available(selected) || !data.approvedPlan || busy}
+        onClick={() => selected && onReview({ id: selected, months, immediateAccess })}>{t('Tinjau pilihan tabungan', 'Review savings choice')}</button>
+    </div>
+  </details>
 }
 
 function History({ data, language, busy, onAdjust }: BaseProps & {

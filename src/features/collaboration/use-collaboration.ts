@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { GamePresence, Language, RoomItem } from "../../game/world";
+import type { GamePresence, Language, RoomItem, RoomTemplate } from "../../game/world";
 import type { FurnitureChange, RoomCommand, RoomResponse, RoomSnapshot } from "./contracts";
 
 const roomStorage = "mist-together-room";
@@ -107,13 +107,28 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
     } catch { /* Optional storage. */ }
     if (!saved) return;
     let disposed = false;
+    let retry: ReturnType<typeof setTimeout>;
     const currentEpoch = epoch.current;
-    void request(undefined, saved).then((result) => {
-      if (!disposed) applySnapshot(result.room, currentEpoch);
-    }).catch((error: unknown) => {
-      if (!disposed) handleError(error, currentEpoch);
-    });
-    return () => { disposed = true; };
+    async function restore(savedId: string) {
+      try {
+        const result = await request(undefined, savedId);
+        if (!disposed && currentEpoch === epoch.current) {
+          applySnapshot(result.room, currentEpoch);
+          setNotice(undefined);
+        }
+      } catch (error) {
+        if (disposed || currentEpoch !== epoch.current) return;
+        handleError(error, currentEpoch);
+        if (!(error instanceof ResponseError) || error.status >= 500) {
+          retry = setTimeout(() => void restore(savedId), 1250);
+        }
+      }
+    }
+    void restore(saved);
+    return () => {
+      disposed = true;
+      clearTimeout(retry);
+    };
   }, [inviteToken, applySnapshot, handleError]);
 
   const roomId = room?.id;
@@ -178,7 +193,8 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
       if (input.action === "create" || input.action === "accept") {
         setStatus((previous) => previous === "connecting" ? "idle" : previous);
       }
-      if (error instanceof ResponseError && error.status === 409 && input.action === "edit") {
+      if (error instanceof ResponseError && error.status === 409
+        && (input.action === "edit" || input.action === "approveTarget")) {
         try { applySnapshot((await request(undefined, input.roomId)).room, currentEpoch); }
         catch (refreshError) { handleError(refreshError, currentEpoch); }
       }
@@ -203,10 +219,9 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
       lastPose.current = Date.now();
       const currentEpoch = epoch.current;
       void request({ action: "heartbeat", roomId: current.id, avatar: pose })
-        .then((result) => applySnapshot(result.room, currentEpoch))
         .catch((error: unknown) => handleError(error, currentEpoch));
     }, Math.max(0, 235 - (Date.now() - lastPose.current)));
-  }, [handleError, applySnapshot]);
+  }, [handleError]);
 
   const updateFurniture = useCallback((next: RoomItem[], base?: RoomSnapshot["furniture"]) => {
     const current = live.current;
@@ -218,10 +233,12 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
 
   return {
     room, busy, status, notice, inviteUrl, publishPresence, updateFurniture,
-    create: (name: string, furniture?: RoomItem[]) => submit({ action: "create", name, furniture }),
+    create: (name: string, furniture?: RoomItem[], template?: RoomTemplate) => submit({ action: "create", name, furniture, template }),
     accept: (name: string) => inviteToken ? submit({ action: "accept", invite: inviteToken, name }) : Promise.resolve(false),
     generateInvite: () => room ? submit({ action: "invite", roomId: room.id }) : Promise.resolve(false),
     sendMessage: (text: string) => room ? submit({ action: "chat", roomId: room.id, operationId: operationId(), text }) : Promise.resolve(false),
+    proposeTarget: (targetIdr: number) => room ? submit({ action: "proposeTarget", roomId: room.id, targetIdr }) : Promise.resolve(false),
+    approveTarget: (version: number, approve: boolean) => room ? submit({ action: "approveTarget", roomId: room.id, version, approve }) : Promise.resolve(false),
     setConsent: (share: boolean) => room ? submit({ action: "consent", roomId: room.id, share }) : Promise.resolve(false),
     revoke: (memberId: string) => room ? submit({ action: "revoke", roomId: room.id, memberId }) : Promise.resolve(false),
     leave: () => room ? submit({ action: "leave", roomId: room.id }) : Promise.resolve(false),

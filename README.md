@@ -34,11 +34,13 @@ Ruang bersama menggunakan sinkronisasi berkala pada API Node.js. Riwayat chat da
 
 Renderer kota dan kamar menggunakan Canvas 2D dengan proyeksi tile isometrik. Keduanya memakai geometri yang sama untuk rendering, rute jalan, pemilihan tile dan footprint furnitur. Kontrol DOM memberi akses keyboard ke lokasi dan furnitur. Gunakan satu renderer selama adegan ini memenuhi target performa perangkat uji.
 
-## Cakupan build awal
+## Cakupan build
 
-Build ini mencakup tiga persona, satu kawasan yang bisa dijelajahi, satu editor kamar, satu alur lengkap ledger Raka, serta ruang privat dua peserta. Pemilihan hunian menyimpan konteks skenario yang ditampilkan di bank. Anggaran bank memakai angka fixture yang dapat diedit pengguna. Pilihan tahap hidup mengubah konteks quest sambil mempertahankan tujuan.
+Build mencakup tiga persona, satu kawasan yang bisa dijelajahi, dan templat kos, apartemen, serta ruang kreator. Pemilihan hunian tampil sebagai konteks di bank, dengan anggaran fixture yang dapat diedit. Pilihan tahap hidup mengubah konteks quest sambil mempertahankan tujuan.
 
-Penerimaan D–G pada rencana tetap mencakup pemeriksaan dua perangkat fisik, deploy dengan PostgreSQL, dan verifikasi URL publik. Cakupan lanjutan mencakup aturan quest yang lengkap, persetujuan versi target bersama, lebih banyak templat kamar, adapter produk/QRIS, dan perjalanan juri penuh untuk pasangan serta kreator.
+Alur Raka menghubungkan kota, kamar, anggaran, dana masuk, pembayaran dan setoran. Alur Dimas memisahkan proyeksi penghasilan dan penerimaan proyek yang sudah tercatat. Revisi proyeksi memakai target, rekening dan riwayat yang sama. Together Mode menampilkan agregat tabungan saat kedua peserta menyetujui versi target dan izin berbagi secara terpisah. Jurnal tujuh quest memeriksa status dari desain, checkpoint, target bersama dan ledger.
+
+Penerimaan rilis masih mencakup uji dua perangkat fisik, deploy dengan PostgreSQL dan verifikasi URL publik. Implementasi masih memakai satu area komuter dan kanal kampanye sintetis. Integrasi produk bank dan QRIS menggunakan contoh demo. Pemetaan setiap fitur tersedia di rencana.
 
 ## Aset
 

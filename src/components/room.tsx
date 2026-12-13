@@ -4,18 +4,20 @@ import dynamic from "next/dynamic";
 import { UsersRound } from "lucide-react";
 import { useMemo, useState } from "react";
 import Collaboration, { useCollaboration } from "@/features/collaboration/collaboration-experience";
-import type { RoomItem } from "@/game/world";
+import { templates, type RoomItem, type RoomTemplate } from "@/game/world";
 import { translate, type Language, type Persona } from "./content";
 
 const Game = dynamic(() => import("@/game/game-experience"), { ssr: false });
 
-export function RoomExperience({ language, persona, progress, inviteToken, onOpenBank, roomKey }: {
+export function RoomExperience({ language, persona, progress, inviteToken, onOpenBank, roomKey, template, showTogether }: {
   language: Language;
   persona: Persona;
   progress: number;
   inviteToken?: string;
   onOpenBank: (persona?: Persona) => void;
   roomKey?: string;
+  template: RoomTemplate;
+  showTogether?: boolean;
 }) {
   const collaboration = useCollaboration({ language, inviteToken });
   const room = collaboration.room;
@@ -32,14 +34,17 @@ export function RoomExperience({ language, persona, progress, inviteToken, onOpe
       progress={progress * 100}
       onOpenBank={openBank}
       storageKey={roomKey ?? persona}
+      template={room?.template ?? template}
       roomItems={room?.furniture}
       remotePlayers={remotePlayers}
+      playerLabel={self?.name}
+      onInitialRoomItems={setLocalFurniture}
       onRoomItemsChange={room ? (items) => { void collaboration.updateFurniture(items, room.furniture); } : setLocalFurniture}
       onPresence={room ? collaboration.publishPresence : undefined}
     />
-    <details className="room-together panel" open={inviteToken || room ? true : undefined}>
+    <details id="together" className="room-together panel" open={inviteToken || room || showTogether ? true : undefined}>
       <summary><UsersRound size={18} /> {translate(language, ["Together Mode", "Together Mode"])}</summary>
-      <Collaboration language={language} inviteToken={inviteToken} controller={collaboration} initialFurniture={localFurniture} onOpenBank={openBank} />
+      <Collaboration language={language} inviteToken={inviteToken} controller={collaboration} initialTemplate={template} initialFurniture={localFurniture ?? templates[template].items} onOpenBank={openBank} />
     </details>
   </>;
 }
