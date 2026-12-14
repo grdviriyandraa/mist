@@ -1,6 +1,6 @@
 import {
-  avatarColors, cityBuildings, cityDepth, cityWidth, footprint, landmarks, roomDepth, roomEntrance, roomWidth, trees,
-  type GamePresence, type RoomItem, type RoomTemplate, type Tile,
+  avatarColors, cityBuildings, cityDepth, cityWidth, footprint, furniture, landmarks, roomDepth, roomEntrance, roomWidth, trees,
+  type FurnitureKind, type GamePresence, type RoomItem, type RoomTemplate, type Tile,
 } from "./world";
 
 export const sceneWidth = 1100;
@@ -22,10 +22,11 @@ type Frame = {
   route: Tile[];
   items: RoomItem[];
   selected?: string;
-  ghost?: { item: RoomItem; valid: boolean };
+  ghost?: { item: RoomItem; valid: boolean; offset?: Point; sourceId?: string };
   remote: GamePresence[];
   progress: number;
   template: RoomTemplate;
+  windowView?: HTMLImageElement;
 };
 
 const cityView = { x: 550, y: 135, step: 27 };
@@ -52,6 +53,10 @@ export function unproject(mode: ViewMode, p: Point, zoom: number, shift: Point):
   return { x: Math.floor((v + u) / 2), y: Math.floor((v - u) / 2) };
 }
 
+export function roomTilePoint(tile: Tile): Point {
+  return project("room", tile.x, tile.y);
+}
+
 export function getLandmarkAt(p: Point, zoom: number, shift: Point) {
   const at = scenePoint(p, zoom, shift);
   return landmarks.find((place) => {
@@ -62,21 +67,16 @@ export function getLandmarkAt(p: Point, zoom: number, shift: Point) {
 
 export function getItemAt(p: Point, zoom: number, shift: Point, items: RoomItem[]) {
   const at = scenePoint(p, zoom, shift);
-  const tile = unproject("room", p, zoom, shift);
-  return items
-    .filter((item) => {
-      const { width, depth } = footprint(item);
-      if (item.kind === "rug") return tile.x >= item.x && tile.y >= item.y && tile.x < item.x + width && tile.y < item.y + depth;
-      const middle = project("room", item.x + width / 2, item.y + depth / 2, 24);
-      return Math.abs(middle.x - at.x) < (width + depth) * 18
-        && at.y > middle.y - 30 && at.y < middle.y + (width + depth) * 10 + 11;
-    })
-    .sort((a, b) => {
-      if (a.kind === "rug") return 1;
-      if (b.kind === "rug") return -1;
-      const aSize = footprint(a), bSize = footprint(b);
-      return (b.x + b.y + bSize.width + bSize.depth) - (a.x + a.y + aSize.width + aSize.depth);
-    })[0];
+  const painted = Array.from(items).sort((a, b) => pieceDepth(a) - pieceDepth(b));
+  for (let index = painted.length - 1; index >= 0; index--) {
+    const item = painted[index];
+    const sprite = pieceSprite(item);
+    const origin = roomTilePoint(item);
+    const x = Math.floor(at.x - origin.x - sprite.left);
+    const y = Math.floor(at.y - origin.y - sprite.top);
+    if (x < -3 || y < -3 || x > sprite.canvas.width + 3 || y > sprite.canvas.height + 3) continue;
+    if (hitsSprite(sprite, x, y)) return item;
+  }
 }
 
 type Fill = string | CanvasGradient;
@@ -97,6 +97,23 @@ function polygon(ctx: Ink, points: Point[], fill: Fill, outline?: string, width 
     ctx.strokeStyle = outline;
     ctx.stroke();
   }
+}
+
+function paddedFace(ctx: Ink, points: Point[], fill: Fill, rounding: number) {
+  const toward = (a: Point, b: Point) => ({ x: a.x + (b.x - a.x) * rounding, y: a.y + (b.y - a.y) * rounding });
+  const start = toward(points[0], points[1]);
+  ctx.beginPath();
+  ctx.moveTo(start.x, start.y);
+  for (let index = 1; index <= points.length; index++) {
+    const corner = points[index % points.length];
+    const entry = toward(corner, points[index - 1]);
+    const exit = toward(corner, points[(index + 1) % points.length]);
+    ctx.lineTo(entry.x, entry.y);
+    ctx.quadraticCurveTo(corner.x, corner.y, exit.x, exit.y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
 }
 
 function ellipse(ctx: Ink, x: number, y: number, width: number, height: number, color: Fill) {
@@ -126,7 +143,7 @@ function label(ctx: Ink, value: string, x: number, y: number, color: string, siz
 
 function tone(hex: string, amount: number) {
   const n = Number.parseInt(hex.slice(1), 16);
-  const shift = (value: number) => Math.max(0, Math.min(255, value + amount)).toString(16).padStart(2, "0");
+  const shift = (value: number) => Math.round(Math.max(0, Math.min(255, value + amount))).toString(16).padStart(2, "0");
   return `#${shift(n >> 16)}${shift((n >> 8) & 255)}${shift(n & 255)}`;
 }
 
@@ -270,6 +287,28 @@ function wallPoints(side: "left" | "right", start: number, end: number, bottom: 
   return [face(start, bottom), face(end, bottom), face(end, top), face(start, top)];
 }
 
+function paintedSurface(ctx: Ink, plane: Point[]) {
+  const left = Math.min(...plane.map(({ x }) => x));
+  const right = Math.max(...plane.map(({ x }) => x));
+  const top = Math.min(...plane.map(({ y }) => y));
+  const bottom = Math.max(...plane.map(({ y }) => y));
+  ctx.save();
+  polygonPath(ctx, plane);
+  ctx.clip();
+  let state = 4799;
+  const sample = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  for (let index = 0; index < 1900; index++) {
+    const x = left + (right - left) * sample();
+    const y = top + (bottom - top) * sample();
+    ctx.fillStyle = index % 3 === 0 ? "#66584619" : "#fff5d724";
+    ctx.fillRect(x, y, .48 + sample() * 2.1, .48 + sample() * 1.1);
+  }
+  ctx.restore();
+}
+
 function roomFloor(ctx: Ink, grain: string[]) {
   const edge = [room(0, 0), room(roomWidth, 0), room(roomWidth, roomDepth), room(0, roomDepth)];
   const shadow = ctx.createRadialGradient(566, 561, 30, 566, 561, 352);
@@ -316,7 +355,7 @@ function roomFloor(ctx: Ink, grain: string[]) {
   }
 }
 
-function roomWindow(ctx: Ink) {
+function roomWindow(ctx: Ink, windowView?: HTMLImageElement) {
   const start = 4.51, end = 8.64, bottom = 42, top = 126;
   polygon(ctx, wallPoints("right", start - .11, end + .11, bottom - 8, top + 5, .02), "#7c7771");
   polygon(ctx, wallPoints("right", start, end, bottom, top, .04), "#fbf8ef");
@@ -342,6 +381,20 @@ function roomWindow(ctx: Ink) {
       segment(ctx, room(slot + width * .20, .055, base + h), room(slot + width * .80, .055, base + h), "#e3e6d774", 1);
     }
   }
+  if (windowView?.naturalWidth) {
+    const [nearBottom, , farTop, nearTop] = clear;
+    const { naturalWidth: width, naturalHeight: height } = windowView;
+    ctx.save();
+    ctx.transform(
+      farTop.x - nearTop.x, farTop.y - nearTop.y,
+      nearBottom.x - nearTop.x, nearBottom.y - nearTop.y,
+      nearTop.x, nearTop.y,
+    );
+    ctx.globalAlpha = .89;
+    ctx.filter = "saturate(77%) contrast(92%)";
+    ctx.drawImage(windowView, width * .57, height * .13, width * .40, height * .39, 0, 0, 1, 1);
+    ctx.restore();
+  }
   const glare = ctx.createLinearGradient(730, 228, 881, 293);
   glare.addColorStop(0, "#f7f7ed61");
   glare.addColorStop(1, "#f7f7ed09");
@@ -362,7 +415,7 @@ function roomWindow(ctx: Ink) {
   }
 }
 
-function roomLand(ctx: Ink, template: RoomTemplate) {
+function roomLand(ctx: Ink, template: RoomTemplate, windowView?: HTMLImageElement) {
   const { grain, left, right } = finishes[template];
   roomFloor(ctx, grain);
   const wallHeight = 145;
@@ -377,13 +430,14 @@ function roomLand(ctx: Ink, template: RoomTemplate) {
     wash.addColorStop(.79, color);
     wash.addColorStop(1, tone(color, -17));
     polygon(ctx, plane, wash);
+    if (template === "workspace") paintedSurface(ctx, plane);
     polygon(ctx, wallPoints(side, 0, end, 0, 8, .03), tone(color, -30));
     polygon(ctx, wallPoints(side, 0, end, 8, 11, .03), tone(color, 15));
   }
   segment(ctx, room(.01, .01, 11), room(.01, .01, wallHeight), "#4a4c4246", 1.4);
   segment(ctx, room(-.19, -.14, wallHeight), room(-.19, roomDepth, wallHeight), "#f6f3eade", 1.2);
   segment(ctx, room(-.12, -.19, wallHeight), room(roomWidth, -.19, wallHeight), "#faf9f0", 1.2);
-  roomWindow(ctx);
+  roomWindow(ctx, windowView);
 
   for (const [start, end, lower, upper] of [[3.24, 4.45, 54, 101], [4.64, 5.44, 65, 99]]) {
     polygon(ctx, wallPoints("left", start + .075, end + .075, lower - 3, upper - 3, .045), "#2f373449");
@@ -415,10 +469,12 @@ function roomProgress(ctx: Ink, progress: number) {
 }
 
 const grounds = new Map<RoomTemplate | "city", HTMLCanvasElement>();
+const studioGrounds = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
 
-function drawGround(ctx: Ink, mode: ViewMode, template: RoomTemplate) {
+function drawGround(ctx: Ink, mode: ViewMode, template: RoomTemplate, windowView?: HTMLImageElement) {
   const key = mode === "city" ? "city" : template;
-  let layer = grounds.get(key);
+  const studioImage = key === "workspace" && windowView?.naturalWidth ? windowView : undefined;
+  let layer = studioImage ? studioGrounds.get(studioImage) : grounds.get(key);
   if (!layer) {
     layer = document.createElement("canvas");
     layer.width = sceneWidth;
@@ -426,8 +482,9 @@ function drawGround(ctx: Ink, mode: ViewMode, template: RoomTemplate) {
     const ground = layer.getContext("2d");
     if (!ground) return;
     if (mode === "city") cityLand(ground);
-    else roomLand(ground, template);
-    grounds.set(key, layer);
+    else roomLand(ground, template, studioImage);
+    if (studioImage) studioGrounds.set(studioImage, layer);
+    else grounds.set(key, layer);
   }
   ctx.drawImage(layer, 0, 0);
 }
@@ -473,7 +530,7 @@ function planter(ctx: Ink, p: Point, color: string, scale: number) {
   ctx.restore();
 }
 
-function piece(ctx: Ink, item: RoomItem, preview = false) {
+function piece(ctx: Ink, item: RoomItem) {
   const { x, y, color, rotation } = item;
   const { width, depth } = footprint(item);
   const w = width - .19, d = depth - .19;
@@ -494,7 +551,6 @@ function piece(ctx: Ink, item: RoomItem, preview = false) {
     return;
   }
   const middle = room(x + width / 2, y + depth / 2);
-  if (!preview) roomShadow(ctx, middle, width, depth);
   if (item.kind === "plant") {
     planter(ctx, middle, color, item.scale === 2 ? 1.28 : .88);
     return;
@@ -600,8 +656,50 @@ function piece(ctx: Ink, item: RoomItem, preview = false) {
     }
     return;
   }
+  if (item.kind === "sofa") {
+    const span = isY ? w : d;
+    const reach = isY ? d : w;
+    const reversed = rotation === 1 || rotation === 2;
+    const pos = (u: number, v: number, z: number) => {
+      const depth = reversed ? reach - v : v;
+      return isY ? at(u, depth, z) : at(depth, u, z);
+    };
+    function padded(u: number, v: number, width: number, depth: number, z: number, height: number, cloth: string) {
+      const inset = reversed ? reach - v - depth : v;
+      const [xInset, yInset, xWidth, yDepth] = isY ? [u, inset, width, depth] : [inset, u, depth, width];
+      const base = [at(xInset, yInset, z), at(xInset + xWidth, yInset, z), at(xInset + xWidth, yInset + yDepth, z), at(xInset, yInset + yDepth, z)];
+      const face = base.map((point) => ({ x: point.x, y: point.y - height }));
+      const sheen = (from: Point, to: Point, light: number, dark: number) => {
+        const fabric = ctx.createLinearGradient(from.x, from.y, to.x, to.y);
+        fabric.addColorStop(0, tone(cloth, light));
+        fabric.addColorStop(.62, tone(cloth, (light + dark) / 2));
+        fabric.addColorStop(1, tone(cloth, dark));
+        return fabric;
+      };
+      paddedFace(ctx, [face[1], face[2], base[2], base[1]], sheen(face[1], base[2], -12, -36), .13);
+      paddedFace(ctx, [face[2], face[3], base[3], base[2]], sheen(face[3], base[2], 4, -24), .13);
+      paddedFace(ctx, face, sheen(face[0], face[2], 25, -2), .15);
+    }
+    for (const u of [.12, w - .22]) for (const v of [.10, d - .2]) block(u, v, .10, .10, 9, "#625044");
+    padded(.025, .02, span - .05, reach - .04, 7, 18, tone(color, -16));
+    const backrest = () => padded(.055, .01, span - .11, .23, 17, 38, tone(color, -11));
+    if (!reversed) backrest();
+    const cushionWidth = (span - .44) / 2;
+    for (let seat = 0; seat < 2; seat++) {
+      const u = .21 + seat * (cushionWidth + .02);
+      padded(u, .23, cushionWidth, reach - .29, 23, 9, tone(color, 13));
+      const seam = reach - .064;
+      segment(ctx, pos(u + .045, seam, 27), pos(u + cushionWidth - .045, seam, 27), "#72534373", .65);
+    }
+    for (const u of [.025, span - .205]) {
+      padded(u, .14, .18, reach - .18, 23, 16, color);
+    }
+    padded(.27, .21, .23, .14, 29, 14, "#ded1b0");
+    padded(span - .50, .22, .19, .14, 29, 12, "#92736a");
+    if (reversed) backrest();
+    return;
+  }
   const isBed = item.kind === "bed";
-  const isSofa = item.kind === "sofa";
   const seatHeight = isBed ? 24 : 26;
   block(0, 0, w, d, seatHeight, isBed ? "#b69573" : color);
   block(.08, .08, w - .16, d - .16, isBed ? 12 : 7, isBed ? "#faf1e8" : tone(color, 19), seatHeight);
@@ -612,15 +710,6 @@ function piece(ctx: Ink, item: RoomItem, preview = false) {
   if (isBed) {
     block(rotation === 1 ? 0 : isY ? .1 : w * .39, rotation === 2 ? 0 : isY ? d * .39 : .1,
       isY ? w - .2 : w * .6, isY ? d * .6 : d - .2, 4, color, 36);
-  }
-  if (isSofa) {
-    if (isY) {
-      block(0, .08, .17, d - .16, 14, color, seatHeight);
-      block(w - .17, .08, .17, d - .16, 14, color, seatHeight);
-    } else {
-      block(.08, 0, w - .16, .17, 14, color, seatHeight);
-      block(.08, d - .17, w - .16, .17, 14, color, seatHeight);
-    }
   }
 }
 
@@ -683,14 +772,136 @@ function avatar(ctx: Ink, mode: ViewMode, person: GamePresence, tick: number, di
   ctx.restore();
 }
 
-function roomIndicator(ctx: Ink, item: RoomItem, fill: string, edge: string, dashed = false) {
-  const { x, y } = item;
+type PieceSprite = {
+  canvas: HTMLCanvasElement;
+  left: number;
+  top: number;
+  pixels?: Uint8ClampedArray;
+  outlines: Partial<Record<"selected" | "blocked", HTMLCanvasElement>>;
+};
+
+const sprites = new Map<string, PieceSprite>();
+const thumbnails = new Map<FurnitureKind, string>();
+
+function pieceDepth(item: RoomItem) {
+  if (item.kind === "rug") return -1;
   const { width, depth } = footprint(item);
-  const corners = [room(x, y, 4), room(x + width, y, 4), room(x + width, y + depth, 4), room(x, y + depth, 4)];
+  return item.x + item.y + width + depth - .08;
+}
+
+function pieceSprite(item: RoomItem): PieceSprite {
+  const key = `${item.kind}:${item.scale}:${item.rotation}:${item.color}`;
+  const previous = sprites.get(key);
+  if (previous) {
+    sprites.delete(key);
+    sprites.set(key, previous);
+    return previous;
+  }
+  const { width, depth } = footprint(item);
+  const left = -depth * roomView.step - 22;
+  const top = item.kind === "rug" ? -12 : -110;
+  const canvas = document.createElement("canvas");
+  canvas.width = (width + depth) * roomView.step + 44;
+  canvas.height = Math.ceil((width + depth) * roomView.step / 2) + 22 - top;
+  const ink = canvas.getContext("2d", { willReadFrequently: true })!;
+  ink.translate(-roomView.x - left, -roomView.y - top);
+  piece(ink, { ...item, x: 0, y: 0 });
+
+  const sprite = { canvas, left, top, outlines: {} };
+  if (sprites.size >= 64) {
+    const oldest = sprites.keys().next().value;
+    if (oldest !== undefined) sprites.delete(oldest);
+  }
+  sprites.set(key, sprite);
+  return sprite;
+}
+
+function spritePixels(sprite: PieceSprite) {
+  if (!sprite.pixels) {
+    const { width, height } = sprite.canvas;
+    sprite.pixels = sprite.canvas.getContext("2d")!.getImageData(0, 0, width, height).data;
+  }
+  return sprite.pixels;
+}
+
+function hitsSprite(sprite: PieceSprite, x: number, y: number) {
+  const pixels = spritePixels(sprite);
+  const { width, height } = sprite.canvas;
+  for (let dy = -3; dy <= 3; dy++) {
+    const row = y + dy;
+    if (row < 0 || row >= height) continue;
+    for (let dx = -3; dx <= 3; dx++) {
+      const column = x + dx;
+      if (column >= 0 && column < width && pixels[(row * width + column) * 4 + 3] > 82) return true;
+    }
+  }
+  return false;
+}
+
+export function furnitureThumbnail(kind: FurnitureKind) {
+  if (typeof document === "undefined") return "";
+  const previous = thumbnails.get(kind);
+  if (previous) return previous;
+  const sprite = pieceSprite({ id: kind, kind, x: 0, y: 0, rotation: 0, scale: 1, color: furniture[kind].color });
+  const { width, height } = sprite.canvas;
+  const pixels = spritePixels(sprite);
+  let left = width, right = 0, top = height, bottom = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (pixels[(y * width + x) * 4 + 3] < 12) continue;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  const cropWidth = Math.max(1, right - left + 1), cropHeight = Math.max(1, bottom - top + 1);
+  const canvas = document.createElement("canvas");
+  canvas.width = 112;
+  canvas.height = 82;
+  const ink = canvas.getContext("2d")!;
+  const scale = Math.min(96 / cropWidth, 69 / cropHeight);
+  const targetWidth = cropWidth * scale, targetHeight = cropHeight * scale;
+  ink.drawImage(sprite.canvas, left, top, cropWidth, cropHeight,
+    (112 - targetWidth) / 2, (82 - targetHeight) / 2, targetWidth, targetHeight);
+  const url = canvas.toDataURL("image/png");
+  thumbnails.set(kind, url);
+  return url;
+}
+
+function pieceOutline(sprite: PieceSprite, state: "selected" | "blocked") {
+  const existing = sprite.outlines[state];
+  if (existing) return existing;
+  const outline = document.createElement("canvas");
+  outline.width = sprite.canvas.width;
+  outline.height = sprite.canvas.height;
+  const ink = outline.getContext("2d")!;
+  const color = state === "selected" ? "#254f43" : "#a93a2c";
+  for (const [dx, dy] of [[-4, 0], [4, 0], [0, -4], [0, 4], [-3, -3], [-3, 3], [3, -3], [3, 3]]) {
+    ink.drawImage(sprite.canvas, dx, dy);
+  }
+  ink.globalCompositeOperation = "destination-out";
+  ink.drawImage(sprite.canvas, 0, 0);
+  ink.globalCompositeOperation = "source-in";
+  ink.fillStyle = color;
+  ink.fillRect(0, 0, outline.width, outline.height);
+  sprite.outlines[state] = outline;
+  return outline;
+}
+
+function drawRoomItem(ctx: Ink, item: RoomItem, state?: "selected" | "blocked", offset?: Point, preview = false) {
+  const sprite = pieceSprite(item);
+  const anchor = roomTilePoint(item);
+  const x = anchor.x + sprite.left + (offset?.x ?? 0);
+  const y = anchor.y + sprite.top + (offset?.y ?? 0);
+  const { width, depth } = footprint(item);
+  if (!preview && item.kind !== "rug") {
+    roomShadow(ctx, room(item.x + width / 2, item.y + depth / 2), width, depth);
+  }
   ctx.save();
-  polygon(ctx, corners, fill, "#f9f9efbf", 4.5);
-  if (dashed) ctx.setLineDash([6, 4]);
-  polygon(ctx, corners, "#00000000", edge, 2.5);
+  if (state) ctx.drawImage(pieceOutline(sprite, state), x, y);
+  if (preview) ctx.globalAlpha = state === "blocked" ? .54 : .76;
+  ctx.drawImage(sprite.canvas, x, y);
   ctx.restore();
 }
 
@@ -702,19 +913,22 @@ export function drawScene(ctx: Ink, frame: Frame) {
   ctx.scale(zoom, zoom);
   ctx.translate(-sceneWidth / 2, -sceneHeight / 2);
   const depth: { z: number; draw: () => void }[] = [];
-  drawGround(ctx, mode, frame.template);
+  const drawPreview = () => {
+    if (ghost) drawRoomItem(ctx, ghost.item, ghost.valid ? undefined : "blocked", ghost.offset, true);
+  };
+  drawGround(ctx, mode, frame.template, frame.windowView);
   if (mode === "city") {
     for (const b of cityBuildings) depth.push({ z: b.x + b.y + b.w + b.d - .05, draw: () => building(ctx, b) });
     for (const t of trees) depth.push({ z: t.x + t.y + 1, draw: () => tree(ctx, t) });
   } else {
     roomProgress(ctx, frame.progress);
     for (const item of items) {
-      const { width, depth: d } = footprint(item);
-      if (item.kind === "rug") piece(ctx, item);
-      else depth.push({ z: item.x + item.y + width + d - .08, draw: () => piece(ctx, item) });
+      if (item.id === ghost?.sourceId) continue;
+      const state = item.id === selected ? "selected" : undefined;
+      if (item.kind === "rug") drawRoomItem(ctx, item, state);
+      else depth.push({ z: pieceDepth(item), draw: () => drawRoomItem(ctx, item, state) });
     }
-    const chosen = items.find(({ id }) => id === selected);
-    if (chosen) roomIndicator(ctx, chosen, "#78b0d24b", "#205975");
+    if (ghost?.item.kind === "rug") drawPreview();
   }
   for (const point of route.slice(0, 25)) {
     const p = project(mode, point.x + .5, point.y + .5, 2);
@@ -725,12 +939,6 @@ export function drawScene(ctx: Ink, frame: Frame) {
   for (const r of remote) depth.push({ z: r.x + r.y + 1, draw: () => avatar(ctx, mode, r, 0, { x: 1, y: 0 }, true) });
   depth.sort((a, b) => a.z - b.z).forEach(({ draw }) => draw());
   if (mode === "city") for (const place of landmarks) pin(ctx, place);
-  if (ghost) {
-    roomIndicator(ctx, ghost.item, ghost.valid ? "#207e6e56" : "#a63d3b63", ghost.valid ? "#206252" : "#a23231", true);
-    ctx.save();
-    ctx.globalAlpha = .62;
-    piece(ctx, ghost.item, true);
-    ctx.restore();
-  }
+  if (ghost?.item.kind !== "rug") drawPreview();
   ctx.restore();
 }

@@ -114,11 +114,19 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
   }, [persona, area, view, financeKey]);
 
   const enterRoom = useCallback(() => router.push("/lab/build/home"), [router]);
-  const openBank = useCallback((roomPersona?: Persona, estimate?: number) => {
-    if (roomPersona) savePreference("mylab-persona", roomPersona);
-    if (estimate !== undefined) savePreference("mylab-furnishing-" + (roomPersona ?? persona), String(estimate));
-    router.push("/app/blend");
+  const openBank = useCallback(() => router.push("/app/blend"), [router]);
+  const openBankFromRoom = useCallback((origin: RoomTemplate | "together", roomPersona: Persona, estimate?: number) => {
+    try { sessionStorage.setItem("mylab-bank-room-" + roomPersona, origin); } catch { /* Use the default room if the tab's storage is unavailable. */ }
+    if (roomPersona !== persona) savePreference("mylab-persona", roomPersona);
+    if (estimate !== undefined) savePreference("mylab-furnishing-" + roomPersona, String(estimate));
+    router.push(estimate === undefined ? "/app/blend" : "/app/plan/utama");
   }, [router, persona]);
+  const returnToRoom = useCallback(() => {
+    let origin: string | null = null;
+    try { origin = sessionStorage.getItem("mylab-bank-room-" + persona); } catch { /* The default room is still available. */ }
+    if (origin === "together" || roomTemplates.some(([id]) => id === origin)) router.push("/lab/build/" + origin);
+    else enterRoom();
+  }, [enterRoom, persona, router]);
   const openPayments = useCallback(() => router.push("/app/payments/utama"), [router]);
   const choose = (value: Persona, guided: boolean) => {
     savePreference("mylab-persona", value);
@@ -161,7 +169,7 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
         {view === "build" && <nav className="room-templates" aria-label={t(["Templat kamar", "Room templates"])}>
           {roomTemplates.map(([id, label]) => <Link key={id} className="button secondary" aria-current={template === id ? "page" : undefined} href={"/lab/build/" + id}>{t(label)}</Link>)}
         </nav>}
-        <RoomExperience key={persona + roomReset + template} roomKey={persona + "-" + roomReset} language={language} persona={persona} progress={finance?.financials.progress ?? 0} inviteToken={view === "invite" ? detail : undefined} template={template} showTogether={detail === "together"} onOpenBank={openBank} />
+        <RoomExperience key={persona + roomReset + template} roomKey={persona + "-" + roomReset} language={language} persona={persona} progress={finance?.financials.progress ?? 0} inviteToken={view === "invite" ? detail : undefined} template={template} showTogether={detail === "together"} onOpenBank={openBankFromRoom} />
       </>}
       {area === "lab" && view === "quests" && <Journey language={language} persona={persona} finance={finance} financialStatus={financialStatus} refresh={() => refreshFinance((value) => value + 1)} checkpoint={checkpoint} />}
       {area === "lab" && (!view || view === "explore") && <>
@@ -182,7 +190,7 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
           <Link className="subtle-link" href="/app/continuity">{t(["Rekap perjalanan", "Journey recap"])} <ArrowUpRight size={16} /></Link>
           <Link className="subtle-link" href="/app/privacy">{t(["Privasi & akses", "Privacy & access"])} <ArrowUpRight size={16} /></Link>
         </div>
-        <Finance key={persona} language={language} mode={persona} scenario={scenario} furnishingEstimate={furnishingEstimate} initialView={view} onOpenLab={enterRoom} onProgress={setProgress} />
+        <Finance key={persona} language={language} mode={persona} scenario={scenario} furnishingEstimate={furnishingEstimate} initialView={view} onOpenLab={returnToRoom} onProgress={setProgress} />
       </>}
       {area === "share" && <ShareCard language={language} slug={view} />}
     </main>
@@ -287,6 +295,7 @@ function Demo({ language, persona, choose, setProgress }: { language: Language; 
       if (!response.ok) throw new Error("Reset failed");
       localStorage.removeItem("mylab-scenario-" + persona);
       localStorage.removeItem("mylab-furnishing-" + persona);
+      try { sessionStorage.removeItem("mylab-bank-room-" + persona); } catch { /* Reset the persistent demo data even if session storage is unavailable. */ }
       localStorage.removeItem("mylab-checkpoint-" + persona);
       localStorage.removeItem("mylab-active-quest-" + persona);
       localStorage.removeItem("mylab-housing-since-" + persona);

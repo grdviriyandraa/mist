@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import Link from 'next/link'
 import {
@@ -98,7 +98,7 @@ async function requestFinance(persona: Persona, options?: RequestInit): Promise<
   return result as FinanceSnapshot
 }
 
-type Confirm = { operation: FinanceOperation; title: string; description: string }
+type Confirm = { operation: FinanceOperation; title: string; description: string; trigger: HTMLElement | null }
 
 export default function FinanceExperience({ language, onOpenLab, onProgress, initialView, mode = 'raka', scenario, furnishingEstimate }: Props) {
   const [navigation, setNavigation] = useState<{ preset?: string; view: View }>(() => ({ preset: initialView, view: normalizeView(initialView) }))
@@ -111,8 +111,21 @@ export default function FinanceExperience({ language, onOpenLab, onProgress, ini
   const [revision, reload] = useState(0)
   const pendingKey = useRef<{ signature: string; key: string } | null>(null)
   const writeInProgress = useRef(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const focusAfterConfirmation = useRef<{ trigger: HTMLElement | null } | null>(null)
   const reportProgress = useRef(onProgress)
   useEffect(() => { reportProgress.current = onProgress }, [onProgress])
+
+  useEffect(() => {
+    if (confirmation || busy || !focusAfterConfirmation.current) return
+    const { trigger } = focusAfterConfirmation.current
+    focusAfterConfirmation.current = null
+    if (trigger?.isConnected && !trigger.matches(':disabled')) {
+      trigger.focus()
+      if (document.activeElement === trigger) return
+    }
+    heading.current?.focus()
+  }, [busy, confirmation, view])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -167,7 +180,7 @@ export default function FinanceExperience({ language, onOpenLab, onProgress, ini
       pendingKey.current = null
       setSnapshot(data)
       reportProgress.current?.(data.financials.progress)
-      setConfirmation(null)
+      dismissConfirmation(nextView)
       if (nextView) setNavigation({ preset: initialView, view: nextView })
       setNotice(t('Perubahan tersimpan.', 'Changes saved.'))
     } catch (exception) {
@@ -180,9 +193,20 @@ export default function FinanceExperience({ language, onOpenLab, onProgress, ini
   }
 
   function review(operation: FinanceOperation, title: string, description: string) {
+    const focused = document.activeElement
+    const trigger = focused instanceof HTMLElement && focused !== document.body ? focused : null
     setNotice('')
     setError('')
-    setConfirmation({ operation, title, description })
+    setConfirmation({ operation, title, description, trigger })
+  }
+
+  function dismissConfirmation(nextView?: View) {
+    if (confirmation || nextView) {
+      focusAfterConfirmation.current = {
+        trigger: nextView && nextView !== view ? null : confirmation?.trigger ?? null,
+      }
+    }
+    setConfirmation(null)
   }
 
   const data = snapshot?.owner === mode ? snapshot : null
@@ -211,7 +235,7 @@ export default function FinanceExperience({ language, onOpenLab, onProgress, ini
       <div className={styles.main}>
         <header className={styles.heading}>
           <span className={styles.simulation}><ShieldCheck aria-hidden="true" size={15} />{t('Simulasi demo kompetisi', 'Competition demo simulation')}</span>
-          <h1>{titles[view]}</h1>
+          <h1 ref={heading} tabIndex={-1}>{titles[view]}</h1>
           {(view === 'workspace' || view === 'onboarding') && <p>{t('Kelola dana simulasi dan lihat dampaknya terhadap tujuan di My Lab.', 'Manage simulated funds and see how they move your My Lab goal forward.')}</p>}
         </header>
         {!data && <div className={styles.panel}>
@@ -287,7 +311,7 @@ export default function FinanceExperience({ language, onOpenLab, onProgress, ini
         language={language}
         busy={busy}
         error={errorText}
-        onClose={() => { setConfirmation(null); setError('') }}
+        onClose={() => { dismissConfirmation(); setError('') }}
         onConfirm={() => void commit(confirmation.operation, confirmation.operation.type === 'approve' ? 'fund' : undefined)}
       />}
     </section>
@@ -710,11 +734,13 @@ function ConfirmationDialog({ confirmation, language, busy, error, onClose, onCo
   confirmation: Confirm; language: Locale; busy: boolean; error: string; onClose: () => void; onConfirm: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const cancelButton = useRef<HTMLButtonElement>(null)
   const titleId = useId()
   const t = (id: string, en: string) => language === 'id' ? id : en
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current
     dialog?.showModal()
+    cancelButton.current?.focus()
     return () => { dialog?.close() }
   }, [])
   return <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); if (!busy) onClose() }}>
@@ -726,8 +752,8 @@ function ConfirmationDialog({ confirmation, language, busy, error, onClose, onCo
     <p>{confirmation.description}</p>
     {error && <p role="alert" className={styles.alert}>{error}</p>}
     <div className={styles.actions}>
-      <button type="button" className={styles.secondary} onClick={onClose} disabled={busy} autoFocus>{t('Batal', 'Cancel')}</button>
-      <button type="button" className={styles.primary} onClick={onConfirm} disabled={busy}>
+      <button ref={cancelButton} type="button" className={styles.secondary} onClick={onClose} disabled={busy}>{t('Batal', 'Cancel')}</button>
+      <button type="button" className={styles.primary} onClick={() => { if (!busy) onConfirm() }} aria-disabled={busy}>
         {busy ? t('Memproses…', 'Processing…') : t('Konfirmasi simulasi', 'Confirm simulation')}
       </button>
     </div>

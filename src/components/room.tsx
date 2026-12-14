@@ -14,7 +14,7 @@ export function RoomExperience({ language, persona, progress, inviteToken, onOpe
   persona: Persona;
   progress: number;
   inviteToken?: string;
-  onOpenBank: (persona?: Persona, furnishingEstimate?: number) => void;
+  onOpenBank: (origin: RoomTemplate | "together", persona: Persona, furnishingEstimate?: number) => void;
   roomKey?: string;
   template: RoomTemplate;
   showTogether?: boolean;
@@ -24,7 +24,9 @@ export function RoomExperience({ language, persona, progress, inviteToken, onOpe
   const editorState = collaboration.status === "offline" && (room || collaboration.restoring) ? "offline"
     : collaboration.restoring || collaboration.status === "connecting" ? "loading" : undefined;
   const self = room?.members.find((member) => member.id === room.selfId);
-  const openBank = () => onOpenBank(self ? (self.role === "owner" ? "raka" : "naya") : undefined);
+  const bankPersona = self ? (self.role === "owner" ? "raka" : "naya") : persona;
+  const roomOrigin = room ? "together" : template;
+  const openBank = () => onOpenBank(roomOrigin, bankPersona);
   const [localFurniture, setLocalFurniture] = useState<RoomItem[]>();
   const remotePlayers = useMemo(() => room?.members
     .filter((member) => member.id !== room.selfId && member.online && member.avatar)
@@ -36,7 +38,7 @@ export function RoomExperience({ language, persona, progress, inviteToken, onOpe
       language={language}
       progress={progress * 100}
       onOpenBank={openBank}
-      onPlanFurnishing={(estimate) => onOpenBank(self ? (self.role === "owner" ? "raka" : "naya") : undefined, estimate)}
+      onPlanFurnishing={(estimate) => onOpenBank(roomOrigin, bankPersona, estimate)}
       storageKey={roomKey ?? persona}
       template={room?.template ?? template}
       roomItems={room?.furniture}

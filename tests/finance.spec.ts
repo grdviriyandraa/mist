@@ -9,6 +9,34 @@ async function confirm(page: Page, openName: string) {
   await expect(dialog).toBeHidden()
 }
 
+test('keyboard cancellation restores focus and approval focuses the funding view', async ({ page }) => {
+  await page.goto('/app/plan/raka', { waitUntil: 'domcontentloaded' })
+  const review = page.getByRole('button', { name: 'Tinjau persetujuan', exact: true })
+  const dialog = page.getByRole('dialog')
+  await review.focus()
+  await page.keyboard.press('Enter')
+  await expect(dialog.getByRole('button', { name: 'Batal', exact: true })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(review).toBeFocused()
+  const state = async () => (await page.request.get('/api/finance?persona=raka')).json()
+  expect(await state()).toMatchObject({ approvedPlan: null, events: [] })
+
+  await page.keyboard.press('Enter')
+  await expect(dialog.getByRole('button', { name: 'Batal', exact: true })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('button', { name: 'Konfirmasi simulasi' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeHidden()
+  const fundingHeading = page.getByRole('heading', { name: 'Isi dana simulasi' })
+  await expect(fundingHeading).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeHidden()
+  expect(await state()).toMatchObject({ approvedPlan: { version: 2 }, events: [] })
+  await page.keyboard.press('Tab')
+  await expect(page.getByLabel('Jenis penerimaan')).toBeFocused()
+})
+
 test('Raka approves, funds, pays and updates room progress after settlement', async ({ page }) => {
   test.setTimeout(120_000)
   await page.goto('/app/plan/raka', { waitUntil: 'domcontentloaded' })
@@ -112,8 +140,7 @@ test('a housing forecast can be imported explicitly and caps the two-goal previe
 
   await page.goto('/lab/build/workspace', { waitUntil: 'domcontentloaded' })
   await page.getByRole('button', { name: 'Atur rencana tabungan' }).click()
-  await expect(page).toHaveURL(/\/app\/blend$/)
-  await page.goto('/app/plan/raka', { waitUntil: 'domcontentloaded' })
+  await expect(page).toHaveURL(/\/app\/plan\/utama$/)
   const setup = housing.getByText('Estimasi furnitur sekali beli', { exact: true }).locator('..')
   const firstMonth = housing.getByText('Estimasi pengeluaran bulan pertama', { exact: true }).locator('..')
   await expect(setup).toContainText('Rp2.990.000')

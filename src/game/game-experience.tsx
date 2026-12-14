@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Crosshair, Minus, Move, Plus } from "lucide-react";
+import Image from "next/image";
 import {
   avatarColors, cityBlocked, citySizes, containsTile, findPath, footprint, furniture, landmarks, normalizeRoomItems,
   roomEntrance, roomSizes, sameTile, scenarios, stationEntrance, swatches, templates, validPlacement,
   type FurnitureKind, type GamePresence, type Landmark, type Language, type RoomItem, type RoomTemplate, type Rotation, type Scenario, type Tile,
 } from "./world";
-import { drawScene, getItemAt, getLandmarkAt, sceneHeight, sceneWidth, unproject, type Gesture, type ViewMode } from "./scene";
+import { drawScene, furnitureThumbnail, getItemAt, getLandmarkAt, roomTilePoint, sceneHeight, sceneWidth, unproject, type Gesture, type ViewMode } from "./scene";
 import { conversations, dialogueActions, dialogueDestination, type DialogueChoice } from "./npc-dialogue";
 import styles from "./game.module.css";
 
@@ -36,7 +37,10 @@ type Props = {
 
 type Change = { before?: RoomItem; after?: RoomItem };
 type VersionedItem = RoomItem & { version?: number };
-type Drag = { point: Tile; item?: RoomItem; grabbedTile?: Tile; pan?: boolean; shifted?: boolean };
+type CatalogPiece = Pick<RoomItem, "kind" | "rotation">;
+type Drag = { pointerId: number; point: Tile; item?: RoomItem; pan: boolean; shifted?: boolean; rotation?: Rotation };
+type Preview = { item: RoomItem; valid: boolean; offset?: Tile; sourceId?: string };
+const furnitureKinds = Object.keys(furniture) as FurnitureKind[];
 
 const noPlayers: GamePresence[] = [];
 const keyboardDirection: Record<string, Tile> = {
@@ -85,17 +89,23 @@ function itemRecord(items: RoomItem[], change: Change, forward: boolean) {
   return items.filter((item) => item.id !== id).concat(next ? [next] : []);
 }
 
-function movedItem(item: RoomItem, grabbed: Tile, destination: Tile): RoomItem {
-  const { width, depth } = footprint(item);
-  // The visible top can project onto a tile behind the item's floor footprint.
-  const offsetX = Math.max(0, Math.min(width - 1, grabbed.x - item.x));
-  const offsetY = Math.max(0, Math.min(depth - 1, grabbed.y - item.y));
-  return { ...item, x: destination.x - offsetX, y: destination.y - offsetY };
+function draggedPlacement(item: RoomItem, origin: Tile, pointer: Tile, zoom: number) {
+  const original = roomTilePoint(item);
+  const dx = (pointer.x - origin.x) / zoom;
+  const dy = (pointer.y - origin.y) / zoom;
+  const center = roomTilePoint({ x: item.x + .5, y: item.y + .5 });
+  const target = unproject("room", { x: center.x + dx, y: center.y + dy }, 1, { x: 0, y: 0 });
+  const snapped = roomTilePoint(target);
+  return { item: { ...item, ...target }, offset: { x: original.x + dx - snapped.x, y: original.y + dy - snapped.y } };
 }
 
 function newFurnitureId() {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   return "item-" + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function turned(rotation: Rotation): Rotation {
+  return ((rotation + 1) % 4) as Rotation;
 }
 
 export default function GameExperience(props: Props) {
@@ -130,11 +140,14 @@ function Experience({
   const [localItems, setLocalItems] = useState<RoomItem[]>(templates[template].items);
   const [ready, setReady] = useState(false);
   const [selected, setSelected] = useState<string>();
-  const [catalog, setCatalog] = useState<FurnitureKind>();
+  const [catalog, setCatalog] = useState<CatalogPiece>();
   const [cell, setCell] = useState<Tile>({ x: 5, y: 5 });
   const [history, setHistory] = useState<Change[]>([]);
   const [redo, setRedo] = useState<Change[]>([]);
-  const [ghost, setGhost] = useState<{ item: RoomItem; valid: boolean }>();
+  const [ghost, setGhost] = useState<Preview>();
+  const [hoveringItem, setHoveringItem] = useState(false);
+  const [windowView, setWindowView] = useState<HTMLImageElement>();
+  const [thumbnails] = useState(() => mode === "room" ? Object.fromEntries(furnitureKinds.map((kind) => [kind, furnitureThumbnail(kind)])) : {});
   const [destination, setDestination] = useState<Landmark>();
   const [dialogue, setDialogue] = useState<{ place: Landmark; choice?: DialogueChoice; returnTo?: string } | undefined>(
     mode === "city" ? { place: landmarks[0] } : undefined,
@@ -144,13 +157,13 @@ function Experience({
   const pendingEdit = useRef(false);
   const authoredVersions = useRef(new Map<string, number | undefined>());
   const drag = useRef<Drag | undefined>(undefined);
-  const draggedKind = useRef<FurnitureKind | undefined>(undefined);
+  const draggedPiece = useRef<CatalogPiece | undefined>(undefined);
   const reportedLayout = useRef(false);
   const items = roomItems ?? localItems;
   const place = dialogue?.place;
   const choice = dialogue?.choice;
   const selection = items.find(({ id }) => id === selected);
-  const activeFurniture = selection?.kind ?? catalog;
+  const activeFurniture = selection?.kind ?? catalog?.kind;
   const editorBlocked = !ready || Boolean(editorState) || saving;
   const saveLabel = editorState === "loading" || !ready ? t("Memulihkan ruang…", "Restoring room…")
     : editorState === "offline" ? t("Koneksi ruang terputus", "Room connection lost")
@@ -160,6 +173,14 @@ function Experience({
   const settingsStorage = `${storage}:settings`;
   const layoutStorage = `${storage}:layout:${template}`;
   const sceneProgress = Math.max(0, Math.min(100, Number.isFinite(progress) ? progress : 0));
+
+  useEffect(() => {
+    if (mode !== "room" || template !== "workspace") return;
+    const image = new window.Image();
+    image.onload = () => setWindowView(image);
+    image.src = "/assets/kota-komuter.webp";
+    return () => { image.onload = null; };
+  }, [mode, template]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -238,7 +259,7 @@ function Experience({
       drawScene(ctx!, {
         mode, zoom, shift, player: { ...position, avatar, emote, label: playerLabel }, direction: face,
         moving: Boolean(end) && !reduced, cadence: current / 35, route, items, selected, ghost, remote: remotePlayers,
-        progress: sceneProgress, template, gesture, gestureMotion: reduced ? 0 : (current - start) / 60,
+        progress: sceneProgress, template, windowView, gesture, gestureMotion: reduced ? 0 : (current - start) / 60,
       });
       if (end && phase < 1 || !end && emote && !reduced && current - start < 850) frame = requestAnimationFrame(render);
       if (end && phase === 1) {
@@ -253,7 +274,7 @@ function Experience({
     }
     frame = requestAnimationFrame(render);
     return () => cancelAnimationFrame(frame);
-  }, [avatar, destination, direction, emote, gesture, ghost, items, mode, player, playerLabel, remotePlayers, route, sceneProgress, selected, shift, showDialogue, template, zoom]);
+  }, [avatar, destination, direction, emote, gesture, ghost, items, mode, player, playerLabel, remotePlayers, route, sceneProgress, selected, shift, showDialogue, template, windowView, zoom]);
 
   function playGesture(next: Gesture) {
     setGesture(next);
@@ -369,10 +390,9 @@ function Experience({
     });
   }
 
-  function placeItem(kind: FurnitureKind, at: Tile) {
+  function placeItem(piece: CatalogPiece, at: Tile) {
     const item: RoomItem = {
-      ...at, kind, id: newFurnitureId(),
-      rotation: 0, scale: 1, color: furniture[kind].color,
+      ...at, ...piece, id: newFurnitureId(), scale: 1, color: furniture[piece.kind].color,
     };
     commit({ after: item }, () => {
       setSelected(item.id);
@@ -383,6 +403,23 @@ function Experience({
 
   function adjust(next: RoomItem) {
     if (selection) commit({ before: selection, after: next }, () => setCell(next));
+  }
+
+  function rotateFurniture() {
+    if (editorBlocked || pendingEdit.current) return;
+    const held = drag.current;
+    if (held?.item) {
+      held.rotation = turned(held.rotation ?? held.item.rotation);
+      held.shifted = true;
+      const current = ghost?.sourceId === held.item.id ? ghost : undefined;
+      previewItem({ ...(current?.item ?? held.item), rotation: held.rotation }, { offset: current?.offset, sourceId: held.item.id });
+    } else if (catalog) {
+      const rotation = turned(catalog.rotation);
+      setCatalog({ ...catalog, rotation });
+      if (ghost?.item.id === "__preview__") previewItem({ ...ghost.item, rotation });
+    } else if (selection) {
+      adjust({ ...selection, rotation: turned(selection.rotation) });
+    }
   }
 
   function duplicate(item: RoomItem) {
@@ -406,12 +443,18 @@ function Experience({
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (key === "Escape" && mode === "room") {
       setCatalog(undefined);
-      setSelected(undefined);
+      if (!drag.current?.item) setSelected(undefined);
       setGhost(undefined);
       drag.current = undefined;
       setNotice("");
       return;
     }
+    if (key === "r" && mode === "room" && !walk && !pan) {
+      e.preventDefault();
+      if (!e.repeat) rotateFurniture();
+      return;
+    }
+    if (drag.current?.item) return;
     const delta = keyboardDirection[key];
     if (delta) {
       e.preventDefault();
@@ -435,10 +478,14 @@ function Experience({
   }
 
   function pointerStart(e: PointerEvent<HTMLCanvasElement>) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || drag.current) return;
     const point = logicalPoint(e.clientX, e.clientY);
     const item = mode === "room" && !walk && !pan && !catalog && !editorBlocked ? getItemAt(point, zoom, shift, items) : undefined;
-    drag.current = { point, pan, item, grabbedTile: item ? unproject(mode, point, zoom, shift) : undefined };
+    if (item) {
+      setSelected(item.id);
+      setCell(item);
+    }
+    drag.current = { pointerId: e.pointerId, point, pan, item };
     e.currentTarget.setPointerCapture(e.pointerId);
   }
 
@@ -447,43 +494,45 @@ function Experience({
     const at = logicalPoint(e.clientX, e.clientY);
     if (!held) {
       if (catalog && mode === "room" && !pan) previewPlacement(catalog, at);
+      if (e.pointerType === "mouse") setHoveringItem(mode === "room" && !catalog && !pan && !walk && !editorBlocked && Boolean(getItemAt(at, zoom, shift, items)));
       return;
     }
+    if (held.pointerId !== e.pointerId) return;
     if (held.pan) {
       const dx = at.x - held.point.x, dy = at.y - held.point.y;
       setShift((offset) => ({ x: Math.max(-500, Math.min(500, offset.x + dx)), y: Math.max(-320, Math.min(320, offset.y + dy)) }));
       held.point = at;
       return;
     }
-    if (held.item && held.grabbedTile && (held.shifted || Math.hypot(at.x - held.point.x, at.y - held.point.y) > 11)) {
+    if (held.item && (held.shifted || Math.hypot(at.x - held.point.x, at.y - held.point.y) > 6)) {
       held.shifted = true;
-      const tile = unproject(mode, at, zoom, shift);
-      previewItem(movedItem(held.item, held.grabbedTile, tile));
+      const { item, offset } = draggedPlacement(held.item, held.point, at, zoom);
+      previewItem({ ...item, rotation: held.rotation ?? item.rotation }, { offset, sourceId: held.item.id });
     }
   }
 
-  function previewItem(next: RoomItem) {
-    if (next.x < -1 || next.y < -1 || next.x > roomSizes.x || next.y > roomSizes.y) {
+  function previewItem(next: RoomItem, dragPreview?: Pick<Preview, "offset" | "sourceId">) {
+    if (!dragPreview && (next.x < -1 || next.y < -1 || next.x > roomSizes.x || next.y > roomSizes.y)) {
       setGhost(undefined);
       return;
     }
-    setGhost({ item: next, valid: validPlacement(next, items) && !occupiesPlayer(next) });
+    setGhost({ offset: dragPreview?.offset, sourceId: dragPreview?.sourceId, item: next, valid: validPlacement(next, items) && !occupiesPlayer(next) });
   }
 
-  function previewPlacement(kind: FurnitureKind, at: Tile) {
+  function previewPlacement(piece: CatalogPiece, at: Tile) {
     previewItem({
-      ...unproject("room", at, zoom, shift), id: "__preview__", kind,
-      rotation: 0, scale: 1, color: furniture[kind].color,
+      ...unproject("room", at, zoom, shift), ...piece, id: "__preview__", scale: 1, color: furniture[piece.kind].color,
     });
   }
 
   function pointerEnd(e: PointerEvent<HTMLCanvasElement>) {
     const held = drag.current;
+    if (held?.pointerId !== e.pointerId) return;
     const point = logicalPoint(e.clientX, e.clientY);
     const at = unproject(mode, point, zoom, shift);
     drag.current = undefined;
     setGhost(undefined);
-    if (!held || held.pan) return;
+    if (held.pan) return;
     if (mode === "city") {
       const target = getLandmarkAt(point, zoom, shift) ?? landmarks.find((landmark) => sameTile(landmark, at));
       move(target ?? at, target, e.currentTarget);
@@ -492,12 +541,18 @@ function Experience({
     if (walk) return move(at);
     if (catalog) return placeItem(catalog, at);
     if (held.item) {
-      setSelected(held.item.id);
-      if (held.shifted && held.grabbedTile) {
-        const next = movedItem(held.item, held.grabbedTile, at);
-        if (!sameTile(held.item, next)) commit({ before: held.item, after: next }, () => setCell(next));
-      } else setCell(held.item);
+      if (held.shifted) {
+        const { item } = draggedPlacement(held.item, held.point, point, zoom);
+        const next = { ...item, rotation: held.rotation ?? item.rotation };
+        if (!equalItem(held.item, next)) commit({ before: held.item, after: next }, () => setCell(next));
+      }
     } else if (at.x >= 0 && at.y >= 0 && at.x < roomSizes.x && at.y < roomSizes.y) setCell(at);
+  }
+
+  function cancelPointer(e: PointerEvent<HTMLCanvasElement>) {
+    if (drag.current?.pointerId !== e.pointerId) return;
+    drag.current = undefined;
+    setGhost(undefined);
   }
 
   function saveScenario() {
@@ -507,7 +562,12 @@ function Experience({
   }
 
   const estimate = items.reduce((total, item) => total + furniture[item.kind].price, 0);
-  const activeFootprint = selection ? footprint(selection) : catalog ? furniture[catalog] : undefined;
+  const catalogSize = catalog && furniture[catalog.kind];
+  const activeFootprint = selection ? footprint(selection) : catalog && catalogSize && catalog.rotation % 2
+    ? { width: catalogSize.depth, depth: catalogSize.width } : catalogSize;
+  const placementNotice = ghost && (!ghost.valid ? t("Posisi terhalang.", "Placement blocked.")
+    : ghost.sourceId ? t("Lepas untuk menempatkan. Tekan R untuk memutar.", "Release to place. Press R to rotate.")
+      : t("Posisi tersedia.", "Position available."));
   return (
     <section className={styles.experience} data-mode={mode} aria-label={mode === "city" ? t("Peta kota", "City map") : t("Pembangun kamar", "Room builder")}>
       <div className={styles.main}>
@@ -518,23 +578,26 @@ function Experience({
           </div>
           <canvas
             className={`${styles.canvas} ${pan ? styles.pan : ""}`} ref={canvas} width={sceneWidth} height={sceneHeight}
+            data-cursor={ghost?.sourceId ? "moving" : hoveringItem && !walk && !pan && !catalog && !editorBlocked ? "grab" : undefined}
             tabIndex={0} onKeyDown={interactWithCanvas}
-            aria-label={t("Adegan isometrik. Panah untuk berjalan.", "Isometric scene. Use arrow keys to walk.")}
+            aria-label={mode === "room"
+              ? t("Ruang isometrik. R untuk memutar furnitur, Escape untuk membatalkan.", "Isometric room. R rotates furniture, Escape cancels.")
+              : t("Adegan isometrik. Panah untuk berjalan.", "Isometric scene. Use arrow keys to walk.")}
             onPointerDown={pointerStart} onPointerMove={pointerMove} onPointerUp={pointerEnd}
-            onPointerLeave={() => { if (!drag.current) setGhost(undefined); }}
-            onPointerCancel={() => { drag.current = undefined; setGhost(undefined); }}
+            onPointerLeave={() => { setHoveringItem(false); if (!drag.current) setGhost(undefined); }}
+            onPointerCancel={cancelPointer} onLostPointerCapture={cancelPointer}
             onDragOver={(e) => {
-              if (mode !== "room" || !draggedKind.current) return;
+              if (mode !== "room" || !draggedPiece.current) return;
               e.preventDefault();
-              previewPlacement(draggedKind.current, logicalPoint(e.clientX, e.clientY));
+              previewPlacement(draggedPiece.current, logicalPoint(e.clientX, e.clientY));
             }}
             onDragLeave={() => setGhost(undefined)}
             onDrop={(e) => {
-              const kind = draggedKind.current;
-              if (mode !== "room" || !kind) return;
+              const piece = draggedPiece.current;
+              if (mode !== "room" || !piece) return;
               e.preventDefault();
               setGhost(undefined);
-              placeItem(kind, unproject(mode, logicalPoint(e.clientX, e.clientY), zoom, shift));
+              placeItem(piece, unproject(mode, logicalPoint(e.clientX, e.clientY), zoom, shift));
             }}
           />
           <div className={styles.zoom} aria-label={t("Kamera", "Camera")}>
@@ -571,9 +634,9 @@ function Experience({
             </div>
           )}
         </div>
-        <div className={styles.notice} aria-live="polite">{notice || (route.length
+        <div className={styles.notice} aria-live="polite">{placementNotice || notice || (route.length
           ? t("Avatar sedang berjalan…", "Avatar is walking…")
-          : mode === "room" && !walk ? t("Pilih furnitur, lalu seret atau gunakan sel di panel.", "Select furniture, then drag or use the panel's tile controls.")
+          : mode === "room" && !walk ? t("Seret furnitur di ruang atau pilih dari katalog.", "Drag furniture in the room or choose from the catalogue.")
             : t("Pilih tile atau lokasi untuk bergerak.", "Choose a tile or destination to move."))}</div>
       </div>
       {mode === "city" ? (
@@ -652,21 +715,23 @@ function Experience({
           <fieldset className={styles.editorControls} aria-label={t("Pengaturan furnitur", "Furniture controls")} disabled={editorBlocked}>
           <h2>{t("Katalog furnitur", "Furniture catalogue")}</h2>
           <div className={styles.furniture}>
-            {(Object.keys(furniture) as FurnitureKind[]).map((kind) => (
-              <button type="button" key={kind} aria-pressed={kind === catalog} draggable={!editorBlocked}
+            {furnitureKinds.map((kind) => (
+              <button type="button" key={kind} aria-pressed={kind === catalog?.kind} draggable={!editorBlocked}
                 onDragStart={(e) => {
-                  draggedKind.current = kind;
+                  draggedPiece.current = catalog?.kind === kind ? catalog : { kind, rotation: 0 };
+                  const thumbnail = e.currentTarget.querySelector("img");
+                  if (thumbnail) e.dataTransfer.setDragImage(thumbnail, thumbnail.width / 2, thumbnail.height - 5);
                   e.dataTransfer.setData("text/plain", kind);
                   e.dataTransfer.effectAllowed = "copy";
                 }}
-                onDragEnd={() => { draggedKind.current = undefined; setGhost(undefined); }}
+                onDragEnd={() => { draggedPiece.current = undefined; setGhost(undefined); }}
                 onClick={() => {
-                  setCatalog(catalog === kind ? undefined : kind);
+                  setCatalog(catalog?.kind === kind ? undefined : { kind, rotation: 0 });
                   setSelected(undefined);
                   setWalk(false);
-                  setNotice(t("Pilih tile yang kosong untuk meletakkan furnitur.", "Choose an empty tile to place furniture."));
+                  setNotice(t("Pilih petak kosong untuk meletakkan furnitur.", "Choose an empty tile to place furniture."));
                 }}>
-                <span style={{ color: furniture[kind].color }} aria-hidden>{furniture[kind].icon}</span>
+                <Image src={thumbnails[kind]} width={48} height={34} className={styles.furnitureThumbnail} alt="" draggable={false} unoptimized />
                 {furniture[kind][language]}
               </button>
             ))}
@@ -706,9 +771,10 @@ function Experience({
                   else if (selection && !sameTile(selection, cell)) adjust({ ...selection, ...cell });
                 }}>{catalog ? t("Letakkan", "Place") : t("Pindahkan", "Move")}</button>
               </div>
+              {catalog && <button type="button" className={styles.secondary} onClick={rotateFurniture}>{t("Putar sebelum meletakkan", "Rotate before placing")}</button>}
               {selection && <>
                 <div className={styles.edits}>
-                  <button type="button" className={styles.secondary} onClick={() => adjust({ ...selection, rotation: ((selection.rotation + 1) % 4) as Rotation })}>{t("Putar", "Rotate")}</button>
+                  <button type="button" className={styles.secondary} onClick={rotateFurniture}>{t("Putar", "Rotate")}</button>
                   <button type="button" className={styles.secondary} onClick={() => adjust({ ...selection, scale: selection.scale === 1 ? 2 : 1 })}>{selection.scale === 1 ? t("Perbesar", "Enlarge") : t("Perkecil", "Shrink")}</button>
                   <button type="button" className={styles.secondary} onClick={() => duplicate(selection)}>{t("Salin", "Duplicate")}</button>
                   <button type="button" className={styles.secondary} onClick={() => {

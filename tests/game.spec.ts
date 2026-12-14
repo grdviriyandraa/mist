@@ -5,17 +5,58 @@ test("keeps the grabbed corner of a large rug under the pointer", async ({ page 
   const select = page.getByRole("combobox", { name: "Objek di kamar" });
   await select.selectOption("f-rug-3-4");
   const canvas = page.locator("canvas");
+  await canvas.scrollIntoViewIfNeeded();
   const bounds = await canvas.boundingBox();
   if (!bounds) throw new Error("Room canvas is out of view.");
   await page.mouse.move(bounds.x + bounds.width * 489 / 1100, bounds.y + bounds.height * 436 / 670);
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width * 489 / 1100, bounds.y + bounds.height * 482 / 670, { steps: 8 });
+  await expect(canvas).toHaveAttribute("data-cursor", "moving");
+  await expect(page.getByLabel("Kolom", { exact: true })).toHaveValue("3");
   await page.mouse.up();
   await expect(page.getByLabel("Kolom", { exact: true })).toHaveValue("4");
   await expect(page.getByLabel("Baris", { exact: true })).toHaveValue("5");
   await page.getByRole("button", { name: /Batal$/ }).click();
   await expect(page.getByLabel("Kolom", { exact: true })).toHaveValue("3");
   await expect(page.getByLabel("Baris", { exact: true })).toHaveValue("4");
+
+  await select.selectOption("");
+  await canvas.click({ position: { x: bounds.width * 286 / 1100, y: bounds.height * 358 / 670 } });
+  await expect(select).toHaveValue("");
+  await canvas.click({ position: { x: bounds.width * 259 / 1100, y: bounds.height * 358 / 670 } });
+  await expect(select).toHaveValue("f-plant-0-6");
+});
+
+test("rotates the sofa while held and keeps blocked placements out of history", async ({ page }) => {
+  await page.goto("/lab/build/workspace", { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Ruang pribadi", { exact: true })).toBeVisible();
+  const canvas = page.locator("canvas");
+  await canvas.scrollIntoViewIfNeeded();
+  const bounds = await canvas.boundingBox();
+  if (!bounds) throw new Error("Room canvas is out of view.");
+  const point = (x: number, y: number) => ({ x: bounds.x + bounds.width * x / 1100, y: bounds.y + bounds.height * y / 670 });
+  const sofa = point(551, 299);
+  const blocked = point(445, 215);
+  await page.mouse.move(sofa.x, sofa.y);
+  await page.mouse.down();
+  await page.mouse.move(blocked.x, blocked.y, { steps: 5 });
+  await expect(page.getByText("Posisi terhalang.", { exact: true })).toBeVisible();
+  await page.mouse.up();
+  await expect(page.getByRole("button", { name: /Batal$/ })).toBeDisabled();
+
+  const place = point(566, 367);
+  await page.mouse.move(sofa.x, sofa.y);
+  await page.mouse.down();
+  await page.mouse.move(place.x, place.y, { steps: 5 });
+  await expect(canvas).toHaveAttribute("data-cursor", "moving");
+  await page.keyboard.press("r");
+  await page.mouse.up();
+  await expect(page.getByText(/1 × 2 petak/)).toBeVisible();
+  await expect(page.getByLabel("Kolom", { exact: true })).toHaveValue("4");
+  await expect(page.getByLabel("Baris", { exact: true })).toHaveValue("3");
+  await page.getByRole("button", { name: /Batal$/ }).click();
+  await expect(page.getByText(/2 × 1 petak/)).toBeVisible();
+  await expect(page.getByLabel("Kolom", { exact: true })).toHaveValue("2");
 });
 
 test("walks to housing and keeps a room edit after reload", async ({ page }) => {
@@ -52,9 +93,9 @@ test("walks to housing and keeps a room edit after reload", async ({ page }) => 
   await canvas.scrollIntoViewIfNeeded();
   const bounds = await canvas.boundingBox();
   if (!bounds) throw new Error("Room canvas is out of view.");
-  await page.mouse.move(bounds.x + bounds.width * 535 / 1100, bounds.y + bounds.height * 435 / 670);
+  await page.mouse.move(bounds.x + bounds.width * 535 / 1100, bounds.y + bounds.height * 450 / 670);
   await page.mouse.down();
-  await page.mouse.move(bounds.x + bounds.width * 581 / 1100, bounds.y + bounds.height * 482 / 670, { steps: 7 });
+  await page.mouse.move(bounds.x + bounds.width * 581 / 1100, bounds.y + bounds.height * 473 / 670, { steps: 7 });
   await page.mouse.up();
   await expect(page.getByLabel("Kolom", { exact: true })).toHaveValue("6");
   await expect(page.getByLabel("Baris", { exact: true })).toHaveValue("5");
@@ -86,6 +127,14 @@ test("keeps workspace and apartment layouts separate on a narrow viewport", asyn
   await place.press("Enter");
   await expect(items.locator("option")).toHaveCount(original + 1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await page.getByRole("button", { name: "Atur rencana tabungan" }).click();
+  await expect(page).toHaveURL(/\/app\/plan\/utama$/);
+  await expect(page.getByText("Estimasi furnitur sekali beli", { exact: true })).toBeVisible();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Kembali ke kamar" }).click();
+  await expect(page).toHaveURL(/\/lab\/build\/workspace$/);
+  await expect(items.locator("option", { hasText: /^Lampu / })).toHaveCount(2);
 
   await page.goto("/lab/build/apartment", { waitUntil: "domcontentloaded" });
   await expect(page.getByText("Apartemen Nusa", { exact: true })).toBeVisible();

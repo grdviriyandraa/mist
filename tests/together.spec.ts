@@ -160,6 +160,14 @@ test("two isolated browser sessions share a private design, chat and consented g
     await expect(partnerPanel.getByRole("log").getByText(message)).toBeVisible();
     expect((await roomState(partner.request, roomId)).selfId).toBe(firstPartner.selfId);
 
+    await partnerEditor.getByRole("button", { name: "Atur rencana tabungan" }).click();
+    await expect(partner).toHaveURL(/\/app\/plan\/utama$/);
+    await partner.getByRole("navigation", { name: "Menu finansial" }).getByRole("button", { name: "Ringkasan" }).click();
+    await expect(partner.getByText("Naya • My Lab", { exact: true })).toBeVisible();
+    await partner.getByRole("button", { name: "Kembali ke kamar" }).click();
+    await expect(partner).toHaveURL(/\/lab\/build\/together$/);
+    await expect(partnerPanel.getByRole("log").getByText(message)).toBeVisible();
+
     const ownerBank = "/api/finance?persona=raka";
     const guestBank = "/api/finance?persona=naya";
     const ownerWallet = await owner.request.get(ownerBank);

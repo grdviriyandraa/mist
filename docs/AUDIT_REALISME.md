@@ -14,9 +14,16 @@ Semua harga, pendapatan dan transaksi menggunakan data contoh. Angka furnitur ha
 
 Dalam contoh Apartemen Nusa dengan furnitur bawaan Studio Kreator, biaya bulanan Rp5.250.000 dan pembelian furnitur Rp2.990.000 menghasilkan estimasi Rp8.240.000 untuk bulan pertama.
 
+## Alur Studio Kreator ke bank
+
+- **Atur rencana tabungan** membuka **Rencana** dengan estimasi furnitur. **Kembali ke kamar** membuka templat asal atau ruang Together yang sedang dipakai. Tujuan kembali tersimpan selama tab yang sama terbuka dan tetap tersedia setelah reload.
+- Katalog, pemilihan dan pratinjau memakai gambar furnitur yang sama. Saat dipegang, benda bergerak mengikuti pointer dan masuk ke petak terdekat ketika dilepas. Tekan **R** untuk memutar benda yang sedang dipegang atau gunakan **Putar sebelum meletakkan** dari katalog. Garis merah mengikuti siluet jika petak terhalang. Penempatan tidak sah tidak masuk riwayat undo.
+- Pemandangan jendela Studio memakai potongan ilustrasi kota yang sama dengan halaman awal. Pantulan kaca, tekstur plester dan bantalan sofa membantu menyatukan tampilan ruang dengan ilustrasi itu.
+- Saat dialog bank dibatalkan dengan Escape, fokus kembali ke tombol pembuka. Setelah persetujuan berpindah ke pendanaan, fokus mengikuti judul layar berikutnya.
+
 ## Verifikasi lokal
 
 - Build produksi, pemeriksaan tipe, ESLint dan 21 pengujian Vitest lulus.
-- 13 pengujian Playwright lulus di Chrome pada build produksi. Kasus editor mencakup titik pegang karpet dan tanaman, penyimpanan setelah muat ulang, serta penyimpanan yang ditolak dan edit yang disusul perubahan dari sesi lain.
+- 15 pengujian Playwright lulus di Chrome pada build produksi. Kasus editor mencakup titik pegang karpet dan tanaman, rotasi saat sofa dipegang, penolakan posisi yang terhalang, serta penyimpanan setelah muat ulang. Ruang bersama juga diuji ketika server menolak penyimpanan atau anggota lain mengubah objek sebelum undo.
 - Alur finansial memverifikasi biaya bulan pertama, persetujuan biaya bulanan, dan pembaruan progres tujuan dari transaksi simulasi.
-- Studio Kreator diperiksa pada lebar 1440 dan 390 piksel di Chrome. Hosting publik dan perangkat fisik belum diuji untuk versi ini.
+- Studio Kreator diperiksa pada lebar 1440 dan 390 piksel di Chrome, termasuk seret dengan mouse dan sentuhan emulasi. Hosting publik dan perangkat fisik belum diuji untuk versi ini.

@@ -43,8 +43,8 @@
 
 .room {
   background:
-    radial-gradient(ellipse at 54% 27%, #faf6e8, transparent 72%),
-    linear-gradient(150deg, #e7e8d8, #e1e6da 56%, #d4dfd6);
+    radial-gradient(ellipse at 48% 24%, #f8f2e5, transparent 70%),
+    linear-gradient(155deg, #e8e0d0, #deded0 56%, #d7decf);
 }
 
 .sceneTitle {
@@ -88,6 +88,10 @@
 .canvas.pan:active {
   cursor: grabbing;
 }
+
+.room .canvas:not(.pan) { cursor: default; }
+.room .canvas[data-cursor="grab"] { cursor: grab; }
+.room .canvas[data-cursor="moving"] { cursor: grabbing; }
 
 .experience :is(button, select, input, canvas):focus-visible {
   outline: 2px solid #1269a5;
@@ -456,15 +460,15 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 54px;
-  gap: 2px;
-  font-size: .65rem;
+  min-height: 64px;
+  gap: 3px;
+  font-size: .68rem;
   font-weight: 740;
   color: var(--game-ink);
   border: 1px solid var(--game-line);
   border-radius: 10px;
-  background: #f7f8f2;
-  padding: 4px 2px;
+  background: #f7f5ee;
+  padding: 5px 2px;
   cursor: grab;
 }
 
@@ -473,10 +477,11 @@
   background: #edf3e8;
 }
 
-.furniture button span {
-  line-height: 1;
-  font-size: 1.3rem;
-  text-shadow: 0 1px #616e7850;
+.furnitureThumbnail {
+  display: block;
+  width: min(100%, 48px);
+  height: 34px;
+  object-fit: contain;
 }
 
 .inspector {
