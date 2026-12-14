@@ -1,5 +1,23 @@
 import { expect, test } from "@playwright/test";
 
+test("keeps the grabbed corner of a large rug under the pointer", async ({ page }) => {
+  await page.goto("/lab/build/workspace", { waitUntil: "domcontentloaded" });
+  const select = page.getByRole("combobox", { name: "Objek di kamar" });
+  await select.selectOption("f-rug-3-4");
+  const canvas = page.locator("canvas");
+  const bounds = await canvas.boundingBox();
+  if (!bounds) throw new Error("Room canvas is out of view.");
+  await page.mouse.move(bounds.x + bounds.width * 489 / 1100, bounds.y + bounds.height * 436 / 670);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width * 489 / 1100, bounds.y + bounds.height * 482 / 670, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.getByLabel("Kolom", { exact: true })).toHaveValue("4");
+  await expect(page.getByLabel("Baris", { exact: true })).toHaveValue("5");
+  await page.getByRole("button", { name: /Batal$/ }).click();
+  await expect(page.getByLabel("Kolom", { exact: true })).toHaveValue("3");
+  await expect(page.getByLabel("Baris", { exact: true })).toHaveValue("4");
+});
+
 test("walks to housing and keeps a room edit after reload", async ({ page }) => {
   await page.goto("/lab/explore", { waitUntil: "domcontentloaded" });
   await expect(page.getByText("Maya · Petugas stasiun")).toBeVisible();

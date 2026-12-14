@@ -1,0 +1,22 @@
+# Audit realisme ruang kreator dan alur anggaran
+
+Audit dimulai dari templat Studio Kreator. Layar diperiksa pada lebar 1440 dan 390 piksel, dengan perhatian pada pembacaan ruang, penempatan furnitur, penyimpanan bersama, dan asumsi biaya.
+
+| Temuan | Perbaikan |
+| --- | --- |
+| Ruang lama terlihat seperti papan ubin. Cahaya, dinding, dan beberapa perabot memberi sedikit petunjuk kedalaman. | Material lantai, dinding, bukaan jendela, pencahayaan dan detail meja kerja membedakan bidang dan memperjelas skala. Templat tetap bisa ditata memakai petak dan kontrol keyboard. |
+| Saat furnitur besar diseret dari tepinya, titik asal berpindah ke petak di bawah kursor. Bagian atas objek tinggi juga dapat terproyeksi ke luar petak objek. | Editor mempertahankan petak yang dipegang dalam tapak furnitur. Pratinjau dan hasil penempatan memakai pergeseran yang sama. |
+| Edit bersama bisa tercatat dalam riwayat sebelum server mengonfirmasi penyimpanan. Riwayat juga bisa terbawa ke ruang lain. | Perubahan dan undo mengikuti respons kanonis, riwayat terkait ruang aktif, dan versi objek diperiksa sebelum undo atau redo. Saat koneksi terputus, panel menahan edit hingga ruang terhubung kembali. |
+| Total furnitur terlihat di editor, tetapi pengguna perlu membawa angka itu sendiri ke rencana. | Tombol rencana membawa total furnitur sesuai layout terkini sebagai estimasi sekali beli. Jika ada skenario hunian, bank memisahkan sewa, kebutuhan bulanan lain dan total bulan pertama. |
+| Saldo dan buffer rencana bisa dibaca sebagai angka yang sama dengan dana untuk transaksi. | Ringkasan menunjukkan saldo tercatat, buffer rencana, dan saldo setelah buffer. Kuitansi menunjukkan sumber dana dan waktu penyelesaian atau koreksi ketika tersedia. |
+
+Semua harga, pendapatan dan transaksi menggunakan data contoh. Angka furnitur hanya tampil di estimasi. Setelah pengguna memilih **Gunakan estimasi hunian**, biaya bulanan disalin ke draf rencana. Pembayaran simulasi tetap mengikuti tagihan yang tercatat.
+
+Dalam contoh Apartemen Nusa dengan furnitur bawaan Studio Kreator, biaya bulanan Rp5.250.000 dan pembelian furnitur Rp2.990.000 menghasilkan estimasi Rp8.240.000 untuk bulan pertama.
+
+## Verifikasi lokal
+
+- Build produksi, pemeriksaan tipe, ESLint dan 21 pengujian Vitest lulus.
+- 13 pengujian Playwright lulus di Chrome pada build produksi. Kasus editor mencakup titik pegang karpet dan tanaman, penyimpanan setelah muat ulang, serta penyimpanan yang ditolak dan edit yang disusul perubahan dari sesi lain.
+- Alur finansial memverifikasi biaya bulan pertama, persetujuan biaya bulanan, dan pembaruan progres tujuan dari transaksi simulasi.
+- Studio Kreator diperiksa pada lebar 1440 dan 390 piksel di Chrome. Hosting publik dan perangkat fisik belum diuji untuk versi ini.

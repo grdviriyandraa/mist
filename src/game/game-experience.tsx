@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { Crosshair, Minus, Move, Plus } from "lucide-react";
 import {
-  avatarColors, cityBlocked, citySizes, containsTile, findPath, furniture, landmarks, normalizeRoomItems,
+  avatarColors, cityBlocked, citySizes, containsTile, findPath, footprint, furniture, landmarks, normalizeRoomItems,
   roomEntrance, roomSizes, sameTile, scenarios, stationEntrance, swatches, templates, validPlacement,
   type FurnitureKind, type GamePresence, type Landmark, type Language, type RoomItem, type RoomTemplate, type Rotation, type Scenario, type Tile,
 } from "./world";
@@ -17,12 +18,15 @@ type Props = {
   language: Language;
   onEnterRoom?: () => void;
   onOpenBank?: () => void;
+  onPlanFurnishing?: (estimate: number) => void;
   onOpenPayments?: () => void;
   onSaveScenario?: (id: Scenario) => void;
   progress?: number;
   storageKey?: string;
-  roomItems?: RoomItem[];
+  roomItems?: VersionedItem[];
   onRoomItemsChange?: (items: RoomItem[]) => void;
+  onSharedEdit?: (items: RoomItem[]) => Promise<{ ok: true; furniture: VersionedItem[] } | { ok: false }>;
+  editorState?: "loading" | "offline";
   onInitialRoomItems?: (items: RoomItem[]) => void;
   onPresence?: (presence: GamePresence) => void;
   remotePlayers?: GamePresence[];
@@ -31,7 +35,8 @@ type Props = {
 };
 
 type Change = { before?: RoomItem; after?: RoomItem };
-type Drag = { point: Tile; item?: RoomItem; pan?: boolean; shifted?: boolean };
+type VersionedItem = RoomItem & { version?: number };
+type Drag = { point: Tile; item?: RoomItem; grabbedTile?: Tile; pan?: boolean; shifted?: boolean };
 
 const noPlayers: GamePresence[] = [];
 const keyboardDirection: Record<string, Tile> = {
@@ -80,13 +85,26 @@ function itemRecord(items: RoomItem[], change: Change, forward: boolean) {
   return items.filter((item) => item.id !== id).concat(next ? [next] : []);
 }
 
+function movedItem(item: RoomItem, grabbed: Tile, destination: Tile): RoomItem {
+  const { width, depth } = footprint(item);
+  // The visible top can project onto a tile behind the item's floor footprint.
+  const offsetX = Math.max(0, Math.min(width - 1, grabbed.x - item.x));
+  const offsetY = Math.max(0, Math.min(depth - 1, grabbed.y - item.y));
+  return { ...item, x: destination.x - offsetX, y: destination.y - offsetY };
+}
+
+function newFurnitureId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return "item-" + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export default function GameExperience(props: Props) {
   return <Experience key={`${props.mode}-${props.storageKey ?? "default"}-${props.template ?? "kos"}`} {...props} />;
 }
 
 function Experience({
-  mode, language, onEnterRoom, onOpenBank, onOpenPayments, onSaveScenario, progress = 0, storageKey = "default",
-  roomItems, onRoomItemsChange, onInitialRoomItems, onPresence, remotePlayers = noPlayers, playerLabel, template = "kos",
+  mode, language, onEnterRoom, onOpenBank, onPlanFurnishing, onOpenPayments, onSaveScenario, progress = 0, storageKey = "default",
+  roomItems, onRoomItemsChange, onSharedEdit, editorState, onInitialRoomItems, onPresence, remotePlayers = noPlayers, playerLabel, template = "kos",
 }: Props) {
   const t = (id: string, en: string) => language === "id" ? id : en;
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -122,6 +140,9 @@ function Experience({
     mode === "city" ? { place: landmarks[0] } : undefined,
   );
   const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
+  const pendingEdit = useRef(false);
+  const authoredVersions = useRef(new Map<string, number | undefined>());
   const drag = useRef<Drag | undefined>(undefined);
   const draggedKind = useRef<FurnitureKind | undefined>(undefined);
   const reportedLayout = useRef(false);
@@ -129,6 +150,12 @@ function Experience({
   const place = dialogue?.place;
   const choice = dialogue?.choice;
   const selection = items.find(({ id }) => id === selected);
+  const activeFurniture = selection?.kind ?? catalog;
+  const editorBlocked = !ready || Boolean(editorState) || saving;
+  const saveLabel = editorState === "loading" || !ready ? t("Memulihkan ruang…", "Restoring room…")
+    : editorState === "offline" ? t("Koneksi ruang terputus", "Room connection lost")
+      : saving ? t("Menyimpan perubahan…", "Saving changes…")
+        : roomItems ? t("Ruang bersama", "Shared room") : t("Ruang pribadi", "Personal room");
   const storage = `mylab:game:${storageKey}`;
   const settingsStorage = `${storage}:settings`;
   const layoutStorage = `${storage}:layout:${template}`;
@@ -159,9 +186,8 @@ function Experience({
     if (!ready) return;
     try {
       localStorage.setItem(settingsStorage, JSON.stringify({ avatar, scenario, saved: savedScenario }));
-      if (mode === "room" && roomItems === undefined) localStorage.setItem(layoutStorage, JSON.stringify(localItems));
     } catch { /* In-memory edits can still be used for the current visit. */ }
-  }, [avatar, layoutStorage, localItems, mode, ready, roomItems, savedScenario, scenario, settingsStorage]);
+  }, [avatar, ready, savedScenario, scenario, settingsStorage]);
 
   useEffect(() => {
     if (ready && mode === "room" && roomItems === undefined && onInitialRoomItems && !reportedLayout.current) {
@@ -256,70 +282,119 @@ function Experience({
     setRoute(path);
   }
 
-  function saveItems(next: RoomItem[]) {
-    if (roomItems === undefined) setLocalItems(next);
-    onRoomItemsChange?.(next);
+  function storeEdit(next: RoomItem[], id: string, accepted: (persisted: boolean) => void) {
+    if (!onSharedEdit) {
+      let persisted = true;
+      try { localStorage.setItem(layoutStorage, JSON.stringify(next)); }
+      catch { persisted = false; }
+      setLocalItems(next);
+      onRoomItemsChange?.(next);
+      accepted(persisted);
+      return;
+    }
+    pendingEdit.current = true;
+    setSaving(true);
+    void (async () => {
+      try {
+        const result = await onSharedEdit(next);
+        if (result.ok) {
+          authoredVersions.current.set(id, result.furniture.find((item) => item.id === id)?.version);
+          accepted(true);
+          return;
+        }
+      } catch {
+        // Keep the last room snapshot until the next server refresh.
+      } finally {
+        pendingEdit.current = false;
+        setSaving(false);
+      }
+      setNotice(t("Perubahan belum terkonfirmasi. Periksa posisi terbaru dan coba lagi.", "The edit is unconfirmed. Check the latest layout and try again."));
+    })();
   }
 
-  function commit(change: Change) {
+  function occupiesPlayer(item: RoomItem) {
+    return item.kind !== "rug" && containsTile(item, player);
+  }
+
+  function commit(change: Change, accepted?: () => void) {
+    if (editorBlocked || pendingEdit.current) return;
+    if (change.after && occupiesPlayer(change.after)) {
+      setNotice(t("Pindahkan avatar sebelum meletakkan furnitur di sini.", "Move your avatar before placing furniture here."));
+      return;
+    }
     const next = itemRecord(items, change, true);
     if (!next) {
       setNotice(t("Posisi terhalang atau di luar ruang. Coba sel lain.", "Position blocked or outside the room. Try a different tile."));
-      return false;
+      return;
     }
-    saveItems(next);
-    setHistory([...history.slice(-29), change]);
-    setRedo([]);
-    setNotice(roomItems === undefined ? t("Tata letak disimpan.", "Layout saved.") : t("Perubahan dikirim.", "Edit submitted."));
-    return true;
+    const id = (change.after ?? change.before)!.id;
+    const locallyAuthored = !roomItems || authoredVersions.current.get(id) === roomItems.find((item) => item.id === id)?.version;
+    storeEdit(next, id, (persisted) => {
+      setHistory((previous) => [...previous.filter((entry) => locallyAuthored || (entry.after ?? entry.before)?.id !== id).slice(-29), change]);
+      setRedo([]);
+      setNotice(persisted ? t("Tata letak disimpan.", "Layout saved.") : t("Perubahan tersedia selama halaman terbuka.", "The edit is available while this page is open."));
+      accepted?.();
+    });
   }
 
   function replay(forward: boolean) {
+    if (editorBlocked || pendingEdit.current) return;
     const index = forward ? redo : history;
     const change = index.at(-1);
     if (!change) return;
+    const id = (change.after ?? change.before)!.id;
+    if (roomItems && (!authoredVersions.current.has(id) || authoredVersions.current.get(id) !== roomItems.find((item) => item.id === id)?.version)) {
+      setNotice(t("Objek sudah diubah anggota lain. Riwayat edit objek ini dilepas.", "A partner edited the item. Its edit history has been cleared."));
+      setHistory((previous) => previous.filter((entry) => (entry.after ?? entry.before)?.id !== id));
+      setRedo((previous) => previous.filter((entry) => (entry.after ?? entry.before)?.id !== id));
+      return;
+    }
+    const target = forward ? change.after : change.before;
+    if (target && occupiesPlayer(target)) {
+      setNotice(t("Pindahkan avatar sebelum mengembalikan furnitur.", "Move your avatar before restoring the furniture."));
+      return;
+    }
     const next = itemRecord(items, change, forward);
     if (!next) {
       setNotice(t("Posisi atau objek sudah berubah. Pilih perubahan lain.", "The tile or object has changed. Choose another edit."));
-    } else {
-      saveItems(next);
-      setNotice(forward ? t("Perubahan diulang.", "Edit redone.") : t("Perubahan dibatalkan.", "Edit undone."));
+      return;
     }
-    if (forward) {
-      setRedo(redo.slice(0, -1));
-      if (next) setHistory([...history, change]);
-    } else {
-      setHistory(history.slice(0, -1));
-      if (next) setRedo([...redo, change]);
-    }
+    storeEdit(next, id, (persisted) => {
+      (forward ? setRedo : setHistory)((previous) => previous.slice(0, -1));
+      (forward ? setHistory : setRedo)((previous) => [...previous, change]);
+      setSelected(target?.id);
+      if (target) setCell(target);
+      setNotice(!persisted ? t("Perubahan tersedia selama halaman terbuka.", "The edit is available while this page is open.")
+        : forward ? t("Perubahan diulang.", "Edit redone.") : t("Perubahan dibatalkan.", "Edit undone."));
+    });
   }
 
   function placeItem(kind: FurnitureKind, at: Tile) {
     const item: RoomItem = {
-      ...at, kind, id: globalThis.crypto?.randomUUID?.() ?? `item-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      ...at, kind, id: newFurnitureId(),
       rotation: 0, scale: 1, color: furniture[kind].color,
     };
-    if (commit({ after: item })) {
+    commit({ after: item }, () => {
       setSelected(item.id);
       setCatalog(undefined);
       setCell(at);
-    }
+    });
   }
 
   function adjust(next: RoomItem) {
-    if (selection && commit({ before: selection, after: next })) setCell(next);
+    if (selection) commit({ before: selection, after: next }, () => setCell(next));
   }
 
   function duplicate(item: RoomItem) {
-    const id = globalThis.crypto?.randomUUID?.() ?? `copy-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const id = newFurnitureId();
     for (let y = 0; y < roomSizes.y; y++) {
       for (let x = 0; x < roomSizes.x; x++) {
         const next = { ...item, id, x, y };
-        if (validPlacement(next, items)) {
-          if (commit({ after: next })) {
+        if (validPlacement(next, items) && !occupiesPlayer(next)) {
+          commit({ after: next }, () => {
             setSelected(id);
             setCell(next);
-          }
+          });
           return;
         }
       }
@@ -329,6 +404,14 @@ function Experience({
 
   function interactWithCanvas(e: KeyboardEvent<HTMLCanvasElement>) {
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (key === "Escape" && mode === "room") {
+      setCatalog(undefined);
+      setSelected(undefined);
+      setGhost(undefined);
+      drag.current = undefined;
+      setNotice("");
+      return;
+    }
     const delta = keyboardDirection[key];
     if (delta) {
       e.preventDefault();
@@ -354,7 +437,8 @@ function Experience({
   function pointerStart(e: PointerEvent<HTMLCanvasElement>) {
     if (e.button !== 0) return;
     const point = logicalPoint(e.clientX, e.clientY);
-    drag.current = { point, pan, item: mode === "room" && !walk && !pan && !catalog ? getItemAt(point, zoom, shift, items) : undefined };
+    const item = mode === "room" && !walk && !pan && !catalog && !editorBlocked ? getItemAt(point, zoom, shift, items) : undefined;
+    drag.current = { point, pan, item, grabbedTile: item ? unproject(mode, point, zoom, shift) : undefined };
     e.currentTarget.setPointerCapture(e.pointerId);
   }
 
@@ -371,10 +455,10 @@ function Experience({
       held.point = at;
       return;
     }
-    if (held.item && (held.shifted || Math.hypot(at.x - held.point.x, at.y - held.point.y) > 11)) {
+    if (held.item && held.grabbedTile && (held.shifted || Math.hypot(at.x - held.point.x, at.y - held.point.y) > 11)) {
       held.shifted = true;
       const tile = unproject(mode, at, zoom, shift);
-      previewItem({ ...held.item, ...tile });
+      previewItem(movedItem(held.item, held.grabbedTile, tile));
     }
   }
 
@@ -383,7 +467,7 @@ function Experience({
       setGhost(undefined);
       return;
     }
-    setGhost({ item: next, valid: validPlacement(next, items) });
+    setGhost({ item: next, valid: validPlacement(next, items) && !occupiesPlayer(next) });
   }
 
   function previewPlacement(kind: FurnitureKind, at: Tile) {
@@ -409,9 +493,9 @@ function Experience({
     if (catalog) return placeItem(catalog, at);
     if (held.item) {
       setSelected(held.item.id);
-      if (held.shifted && !sameTile(held.item, at)) {
-        const next = { ...held.item, ...at };
-        setCell(commit({ before: held.item, after: next }) ? at : held.item);
+      if (held.shifted && held.grabbedTile) {
+        const next = movedItem(held.item, held.grabbedTile, at);
+        if (!sameTile(held.item, next)) commit({ before: held.item, after: next }, () => setCell(next));
       } else setCell(held.item);
     } else if (at.x >= 0 && at.y >= 0 && at.x < roomSizes.x && at.y < roomSizes.y) setCell(at);
   }
@@ -423,12 +507,13 @@ function Experience({
   }
 
   const estimate = items.reduce((total, item) => total + furniture[item.kind].price, 0);
+  const activeFootprint = selection ? footprint(selection) : catalog ? furniture[catalog] : undefined;
   return (
-    <section className={styles.experience} aria-label={mode === "city" ? t("Peta kota", "City map") : t("Pembangun kamar", "Room builder")}>
+    <section className={styles.experience} data-mode={mode} aria-label={mode === "city" ? t("Peta kota", "City map") : t("Pembangun kamar", "Room builder")}>
       <div className={styles.main}>
         <div className={`${styles.stage} ${mode === "room" ? styles.room : ""}`}>
           <div className={styles.sceneTitle}>
-            <span className={styles.signal} />
+            {mode === "city" && <span className={styles.signal} aria-hidden />}
             {mode === "city" ? t("Kota Cakrawala", "Cakrawala City") : templates[template][language]}
           </div>
           <canvas
@@ -453,10 +538,10 @@ function Experience({
             }}
           />
           <div className={styles.zoom} aria-label={t("Kamera", "Camera")}>
-            <button type="button" title={t("Perkecil", "Zoom out")} aria-label={t("Perkecil", "Zoom out")} onClick={() => setZoom((z) => Math.max(.65, z - .2))}>−</button>
-            <button type="button" title={t("Perbesar", "Zoom in")} aria-label={t("Perbesar", "Zoom in")} onClick={() => setZoom((z) => Math.min(2.2, z + .2))}>+</button>
-            <button type="button" aria-pressed={pan} title={t("Geser kamera", "Pan camera")} aria-label={t("Geser kamera", "Pan camera")} onClick={() => setPan(!pan)}>✥</button>
-            <button type="button" title={t("Atur ulang kamera", "Reset camera")} aria-label={t("Atur ulang kamera", "Reset camera")} onClick={() => { setZoom(1); setShift({ x: 0, y: 0 }); setPan(false); }}>⌂</button>
+            <button type="button" title={t("Perkecil", "Zoom out")} aria-label={t("Perkecil", "Zoom out")} onClick={() => setZoom((z) => Math.max(.65, z - .2))}><Minus size={17} /></button>
+            <button type="button" title={t("Perbesar", "Zoom in")} aria-label={t("Perbesar", "Zoom in")} onClick={() => setZoom((z) => Math.min(2.2, z + .2))}><Plus size={17} /></button>
+            <button type="button" aria-pressed={pan} title={t("Geser kamera", "Pan camera")} aria-label={t("Geser kamera", "Pan camera")} onClick={() => setPan(!pan)}><Move size={16} /></button>
+            <button type="button" title={t("Atur ulang kamera", "Reset camera")} aria-label={t("Atur ulang kamera", "Reset camera")} onClick={() => { setZoom(1); setShift({ x: 0, y: 0 }); setPan(false); }}><Crosshair size={17} /></button>
           </div>
         </div>
         <div className={styles.toolbar}>
@@ -555,15 +640,20 @@ function Experience({
         </aside>
       ) : (
         <aside className={styles.panel}>
+          <div className={styles.editorTitle}>
+            <h2>{t("Rencana ruang", "Room plan")}</h2>
+            <span className={styles.saveStatus} data-state={editorState ?? (saving ? "saving" : "ready")} role="status">{saveLabel}</span>
+          </div>
           <div className={styles.roomSummary}>
             <span>{t("Tujuan tabungan", "Savings goal")}</span>
             <strong>{new Intl.NumberFormat(locale(language), { maximumFractionDigits: 1 }).format(sceneProgress)}%</strong>
             <progress aria-label={t("Progres tabungan", "Savings progress")} value={sceneProgress} max={100} />
           </div>
+          <fieldset className={styles.editorControls} aria-label={t("Pengaturan furnitur", "Furniture controls")} disabled={editorBlocked}>
           <h2>{t("Katalog furnitur", "Furniture catalogue")}</h2>
           <div className={styles.furniture}>
             {(Object.keys(furniture) as FurnitureKind[]).map((kind) => (
-              <button type="button" key={kind} aria-pressed={kind === catalog} draggable
+              <button type="button" key={kind} aria-pressed={kind === catalog} draggable={!editorBlocked}
                 onDragStart={(e) => {
                   draggedKind.current = kind;
                   e.dataTransfer.setData("text/plain", kind);
@@ -593,6 +683,12 @@ function Experience({
                 {items.map((item, index) => <option key={item.id} value={item.id}>{furniture[item.kind][language]} {index + 1}</option>)}
               </select>
             </label>
+            {activeFurniture && activeFootprint && <div className={styles.objectDetails}>
+              <div><strong>{furniture[activeFurniture][language]}</strong>
+                <small>{activeFootprint.width} × {activeFootprint.depth} {t("petak", "tiles")} · {formatPrice(furniture[activeFurniture].price, language)}</small>
+              </div>
+              {catalog && <button type="button" className={styles.secondary} onClick={() => { setCatalog(undefined); setGhost(undefined); setNotice(""); }}>{t("Batalkan penempatan", "Cancel placement")}</button>}
+            </div>}
             {(selection || catalog) && <>
               <div className={styles.cells}>
                 <label>{t("Kolom", "Column")}
@@ -616,7 +712,7 @@ function Experience({
                   <button type="button" className={styles.secondary} onClick={() => adjust({ ...selection, scale: selection.scale === 1 ? 2 : 1 })}>{selection.scale === 1 ? t("Perbesar", "Enlarge") : t("Perkecil", "Shrink")}</button>
                   <button type="button" className={styles.secondary} onClick={() => duplicate(selection)}>{t("Salin", "Duplicate")}</button>
                   <button type="button" className={styles.secondary} onClick={() => {
-                    if (commit({ before: selection })) setSelected(undefined);
+                    commit({ before: selection }, () => setSelected(undefined));
                   }}>{t("Hapus", "Delete")}</button>
                 </div>
                 <div className={styles.swatches} aria-label={t("Warna furnitur", "Furniture colors")}>
@@ -631,8 +727,14 @@ function Experience({
               <button type="button" className={styles.secondary} disabled={!redo.length} onClick={() => replay(true)}>↷ {t("Ulangi", "Redo")}</button>
             </div>
           </div>
-          <div className={styles.estimate}><span>{t("Estimasi furnitur", "Furniture estimate")}</span><strong>{formatPrice(estimate, language)}</strong></div>
-          {onOpenBank && <button type="button" className={styles.primary} onClick={onOpenBank}>{t("Atur rencana tabungan", "Set up savings plan")} <span>→</span></button>}
+          </fieldset>
+          <div className={styles.estimate}><div><span>{t("Estimasi furnitur", "Furniture estimate")}</span>
+            <small>{t("Sekali beli · " + items.length + " objek", "One-time · " + items.length + " items")}</small>
+          </div><strong>{formatPrice(estimate, language)}</strong></div>
+          {(onPlanFurnishing || onOpenBank) && <button type="button" className={styles.primary} disabled={editorBlocked} onClick={() => {
+            if (onPlanFurnishing) onPlanFurnishing(estimate);
+            else onOpenBank?.();
+          }}>{t("Atur rencana tabungan", "Set up savings plan")} <span>→</span></button>}
         </aside>
       )}
     </section>

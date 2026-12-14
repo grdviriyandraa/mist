@@ -1,6 +1,44 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import type { RoomSnapshot } from "../src/features/collaboration/contracts";
 
+test("only enables shared undo after the room acknowledges the edit", async ({ page }) => {
+  await page.goto("/lab/build/together", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Buat ruang privat" }).click();
+  const room = page.getByRole("region", { name: "Pembangun kamar" });
+  const items = room.getByRole("combobox", { name: "Objek di kamar" });
+  await expect(room.getByText("Ruang bersama", { exact: true })).toBeVisible();
+  const count = await items.locator("option").count();
+
+  let reply: () => void = () => {};
+  const waitForReply = new Promise<void>((resolve) => { reply = resolve; });
+  let rejected = false;
+  await page.route("**/api/collaboration", async (route) => {
+    if (!rejected && route.request().method() === "POST" && route.request().postDataJSON()?.action === "edit") {
+      rejected = true;
+      await waitForReply;
+      await route.fulfill({ status: 409, json: { notice: "conflict" } });
+    } else await route.continue();
+  });
+  try {
+    await room.getByRole("button", { name: "Tanaman", exact: true }).click();
+    await room.getByRole("button", { name: "Letakkan", exact: true }).click();
+    await expect(room.getByText("Menyimpan perubahan…", { exact: true })).toBeVisible();
+    await expect(room.getByRole("button", { name: /Batal$/ })).toBeDisabled();
+    await expect(items.locator("option")).toHaveCount(count);
+  } finally {
+    reply();
+  }
+
+  await expect(room.getByText(/Perubahan belum terkonfirmasi/)).toBeVisible();
+  await expect(room.getByRole("button", { name: /Batal$/ })).toBeDisabled();
+  await room.getByRole("button", { name: "Letakkan", exact: true }).click();
+  await expect(items.locator("option")).toHaveCount(count + 1);
+  const undo = room.getByRole("button", { name: /Batal$/ });
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(items.locator("option")).toHaveCount(count);
+});
+
 async function roomState(request: APIRequestContext, roomId: string) {
   const result = await request.get(`/api/collaboration?roomId=${roomId}`);
   expect(result.ok()).toBeTruthy();
@@ -85,6 +123,24 @@ test("two isolated browser sessions share a private design, chat and consented g
     expect(await conflictingEdit.json()).toMatchObject({ notice: "conflict" });
     const firstPartner = await roomState(partner.request, roomId);
     expect(firstPartner.furniture.find((item) => item.id === sofa.id)).toMatchObject({ y: 3 });
+
+    // Start the UI edit from the freshly confirmed version created by the API checks.
+    await owner.reload({ waitUntil: "domcontentloaded" });
+    const ownerEditor = owner.getByRole("region", { name: "Pembangun kamar" });
+    const partnerEditor = partner.getByRole("region", { name: "Pembangun kamar" });
+    await expect(ownerEditor.getByText("Ruang bersama", { exact: true })).toBeVisible();
+    await ownerEditor.getByLabel("Objek di kamar", { exact: true }).selectOption(sofa.id);
+    await expect(ownerEditor.getByLabel("Baris", { exact: true })).toHaveValue("3");
+    await partnerEditor.getByLabel("Objek di kamar", { exact: true }).selectOption(sofa.id);
+    await ownerEditor.getByRole("button", { name: "Warna 1", exact: true }).click();
+    await expect(ownerEditor.getByRole("button", { name: "Warna 1", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(partnerEditor.getByRole("button", { name: "Warna 1", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await partnerEditor.getByRole("button", { name: "Warna 2", exact: true }).click();
+    const partnerColor = ownerEditor.getByRole("button", { name: "Warna 2", exact: true });
+    await expect(partnerColor).toHaveAttribute("aria-pressed", "true");
+    await ownerEditor.getByRole("button", { name: /Batal$/ }).click();
+    await expect(ownerEditor.getByText(/Objek sudah diubah anggota lain/)).toBeVisible();
+    await expect(partnerColor).toHaveAttribute("aria-pressed", "true");
 
     const offlineMessage = "Sofa sudah dipindah";
     try {

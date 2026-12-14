@@ -18,6 +18,7 @@ test('Dimas keeps savings and revises a variable-income plan after project incom
   await page.getByRole('button', { name: /Wirausaha/ }).click()
   await page.getByRole('button', { name: /Gunakan pilihan/ }).click()
   await expect(page.getByText('Playbook pendapatan tidak tetap')).toBeVisible()
+  await expect(page.getByText('Estimasi furnitur sekali beli', { exact: true }).locator('..')).toContainText('Rp2.990.000')
   await expect(page.getByLabel('Proyeksi pendapatan bulanan')).toHaveValue('4800000')
   await confirm(page, 'Tinjau persetujuan')
 

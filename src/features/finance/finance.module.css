@@ -173,11 +173,10 @@
 .field select { padding: 9px; }
 .estimate > div { display: grid; gap: 6px; padding: 14px; border-radius: 11px; background: #edf4fc; color: #305378; font-size: 13px; }
 .estimate strong { color: #183d70; font-size: 20px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.forecast { display: flex; align-items: flex-start; gap: 10px; padding: 14px; border-radius: 11px; background: #edf4fc; color: #194f88; }
-.forecast svg { flex: none; margin-top: 2px; }
-.forecast > div { display: grid; gap: 5px; min-width: 0; }
-.forecast button { margin-top: 5px; }
-.allocations { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.forecastTitle { display: flex; align-items: flex-start; gap: 10px; color: #194f88; }
+.forecastTitle svg { flex: none; margin-top: 3px; }
+.forecastTitle p { margin-top: 3px; }
+.allocations { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 12px; margin: 0; }
 .allocations > div { padding: 14px; border-radius: 11px; background: #edf4fc; color: #305378; font-size: 13px; }
 .allocations dd { margin: 5px 0 0; color: #183d70; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .slider { grid-template-columns: 1fr auto; align-items: center; }

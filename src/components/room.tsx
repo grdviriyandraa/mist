@@ -14,13 +14,15 @@ export function RoomExperience({ language, persona, progress, inviteToken, onOpe
   persona: Persona;
   progress: number;
   inviteToken?: string;
-  onOpenBank: (persona?: Persona) => void;
+  onOpenBank: (persona?: Persona, furnishingEstimate?: number) => void;
   roomKey?: string;
   template: RoomTemplate;
   showTogether?: boolean;
 }) {
   const collaboration = useCollaboration({ language, inviteToken });
   const room = collaboration.room;
+  const editorState = collaboration.status === "offline" && (room || collaboration.restoring) ? "offline"
+    : collaboration.restoring || collaboration.status === "connecting" ? "loading" : undefined;
   const self = room?.members.find((member) => member.id === room.selfId);
   const openBank = () => onOpenBank(self ? (self.role === "owner" ? "raka" : "naya") : undefined);
   const [localFurniture, setLocalFurniture] = useState<RoomItem[]>();
@@ -29,17 +31,21 @@ export function RoomExperience({ language, persona, progress, inviteToken, onOpe
     .flatMap((member) => member.avatar ? [{ ...member.avatar, label: member.name }] : []), [room]);
   return <>
     <Game
+      key={room?.id ?? "personal"}
       mode="room"
       language={language}
       progress={progress * 100}
       onOpenBank={openBank}
+      onPlanFurnishing={(estimate) => onOpenBank(self ? (self.role === "owner" ? "raka" : "naya") : undefined, estimate)}
       storageKey={roomKey ?? persona}
       template={room?.template ?? template}
       roomItems={room?.furniture}
       remotePlayers={remotePlayers}
       playerLabel={self?.name}
       onInitialRoomItems={setLocalFurniture}
-      onRoomItemsChange={room ? (items) => { void collaboration.updateFurniture(items, room.furniture); } : setLocalFurniture}
+      onRoomItemsChange={setLocalFurniture}
+      onSharedEdit={room ? (items) => collaboration.saveFurniture(items, room.furniture) : undefined}
+      editorState={editorState}
       onPresence={room ? collaboration.publishPresence : undefined}
     />
     <details id="together" className="room-together panel" open={inviteToken || room || showTogether ? true : undefined}>

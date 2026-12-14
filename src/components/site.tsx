@@ -52,6 +52,8 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
   const roomReset = usePreference("mylab-room-reset-" + persona, "0");
   const scenarioPref = usePreference("mylab-scenario-" + persona, "");
   const scenario = scenarioPref === "kos" || scenarioPref === "apartment" ? scenarioPref : undefined;
+  const furnishingPref = usePreference("mylab-furnishing-" + persona, "");
+  const furnishingEstimate = /^\d+$/.test(furnishingPref) && Number.isSafeInteger(Number(furnishingPref)) ? Number(furnishingPref) : undefined;
   const campaignId = usePreference("mylab-campaign", "");
   const campaign = isCampaign(campaignId) && campaigns[campaignId].persona === persona ? campaigns[campaignId] : undefined;
   const campusSession = usePreference("mylab-campus-session", "");
@@ -112,10 +114,11 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
   }, [persona, area, view, financeKey]);
 
   const enterRoom = useCallback(() => router.push("/lab/build/home"), [router]);
-  const openBank = useCallback((roomPersona?: Persona) => {
+  const openBank = useCallback((roomPersona?: Persona, estimate?: number) => {
     if (roomPersona) savePreference("mylab-persona", roomPersona);
+    if (estimate !== undefined) savePreference("mylab-furnishing-" + (roomPersona ?? persona), String(estimate));
     router.push("/app/blend");
-  }, [router]);
+  }, [router, persona]);
   const openPayments = useCallback(() => router.push("/app/payments/utama"), [router]);
   const choose = (value: Persona, guided: boolean) => {
     savePreference("mylab-persona", value);
@@ -179,7 +182,7 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
           <Link className="subtle-link" href="/app/continuity">{t(["Rekap perjalanan", "Journey recap"])} <ArrowUpRight size={16} /></Link>
           <Link className="subtle-link" href="/app/privacy">{t(["Privasi & akses", "Privacy & access"])} <ArrowUpRight size={16} /></Link>
         </div>
-        <Finance key={persona} language={language} mode={persona} scenario={scenario} initialView={view} onOpenLab={enterRoom} onProgress={setProgress} />
+        <Finance key={persona} language={language} mode={persona} scenario={scenario} furnishingEstimate={furnishingEstimate} initialView={view} onOpenLab={enterRoom} onProgress={setProgress} />
       </>}
       {area === "share" && <ShareCard language={language} slug={view} />}
     </main>
@@ -283,6 +286,7 @@ function Demo({ language, persona, choose, setProgress }: { language: Language; 
       const response = await fetch("/api/finance?persona=" + persona, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "reset", key }) });
       if (!response.ok) throw new Error("Reset failed");
       localStorage.removeItem("mylab-scenario-" + persona);
+      localStorage.removeItem("mylab-furnishing-" + persona);
       localStorage.removeItem("mylab-checkpoint-" + persona);
       localStorage.removeItem("mylab-active-quest-" + persona);
       localStorage.removeItem("mylab-housing-since-" + persona);

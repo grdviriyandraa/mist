@@ -79,11 +79,17 @@ export function getItemAt(p: Point, zoom: number, shift: Point, items: RoomItem[
     })[0];
 }
 
-function polygon(ctx: Ink, points: Point[], fill: string, outline?: string, width = 1) {
+type Fill = string | CanvasGradient;
+
+function polygonPath(ctx: Ink, points: Point[]) {
   ctx.beginPath();
   ctx.moveTo(points[0].x, points[0].y);
-  for (const p of points.slice(1)) ctx.lineTo(p.x, p.y);
+  for (let index = 1; index < points.length; index++) ctx.lineTo(points[index].x, points[index].y);
   ctx.closePath();
+}
+
+function polygon(ctx: Ink, points: Point[], fill: Fill, outline?: string, width = 1) {
+  polygonPath(ctx, points);
   ctx.fillStyle = fill;
   ctx.fill();
   if (outline) {
@@ -93,7 +99,7 @@ function polygon(ctx: Ink, points: Point[], fill: string, outline?: string, widt
   }
 }
 
-function ellipse(ctx: Ink, x: number, y: number, width: number, height: number, color: string) {
+function ellipse(ctx: Ink, x: number, y: number, width: number, height: number, color: Fill) {
   ctx.beginPath();
   ctx.ellipse(x, y, width, height, 0, 0, 2 * Math.PI);
   ctx.fillStyle = color;
@@ -124,7 +130,7 @@ function tone(hex: string, amount: number) {
   return `#${shift(n >> 16)}${shift((n >> 8) & 255)}${shift(n & 255)}`;
 }
 
-function top(ctx: Ink, mode: ViewMode, x: number, y: number, w: number, d: number, z: number, color: string, line?: string) {
+function top(ctx: Ink, mode: ViewMode, x: number, y: number, w: number, d: number, z: number, color: Fill, line?: string) {
   polygon(ctx, [project(mode, x, y, z), project(mode, x + w, y, z),
     project(mode, x + w, y + d, z), project(mode, x, y + d, z)], color, line);
 }
@@ -252,50 +258,159 @@ function pin(ctx: Ink, place: (typeof landmarks)[number]) {
 }
 
 const finishes = {
-  kos: { grain: ["#e4c8a3", "#eccfa8", "#e7cba4", "#dfc09b"], left: "#aebfd0", right: "#dcdfd7" },
-  apartment: { grain: ["#d7bc9e", "#e4c5a5", "#dec1a2", "#d5b596"], left: "#b1b6c7", right: "#e9d9c8" },
-  workspace: { grain: ["#b9bfc4", "#c3c9cc", "#c0c7c9", "#b5bec3"], left: "#a3babc", right: "#e5e5d7" },
+  kos: { grain: ["#c49770", "#cea479", "#c89c73", "#bf916d"], left: "#b6beb5", right: "#e2d8c8" },
+  apartment: { grain: ["#c9b39b", "#d2bba0", "#cdb79b", "#c4ac91"], left: "#beb7ad", right: "#e8ded3" },
+  workspace: { grain: ["#c9a47d", "#d1af86", "#cdaa81", "#c3a27d"], left: "#b4b9ad", right: "#e8e2d6" },
 };
+
+const room = (x: number, y: number, z = 0) => project("room", x, y, z);
+
+function wallPoints(side: "left" | "right", start: number, end: number, bottom: number, top: number, inset = 0) {
+  const face = (u: number, z: number) => side === "left" ? room(inset, u, z) : room(u, inset, z);
+  return [face(start, bottom), face(end, bottom), face(end, top), face(start, top)];
+}
+
+function roomFloor(ctx: Ink, grain: string[]) {
+  const edge = [room(0, 0), room(roomWidth, 0), room(roomWidth, roomDepth), room(0, roomDepth)];
+  const shadow = ctx.createRadialGradient(566, 561, 30, 566, 561, 352);
+  shadow.addColorStop(0, "#45372a4d");
+  shadow.addColorStop(1, "#45372a00");
+  ellipse(ctx, 566, 560, 427, 93, shadow);
+  box(ctx, "room", -.10, -.10, roomWidth + .20, roomDepth + .20, 15, "#7e776a", -18);
+  box(ctx, "room", 0, 0, roomWidth, roomDepth, 4, "#ba9b78", -4);
+
+  ctx.save();
+  polygonPath(ctx, edge);
+  ctx.clip();
+  for (let row = 0; row < 30; row++) {
+    const y = row * .3;
+    const offset = (row * 1.18) % 3.36;
+    for (let board = -1; board < 4; board++) {
+      const x = offset + board * 3.36;
+      const shade = grain[(row * 3 + board + 4) % grain.length];
+      top(ctx, "room", x, y, 3.363, .302, 0, shade, "#73594325");
+      const length = 1 + (row + board + 5) % 4 * .45;
+      segment(ctx, room(x + .28, y + .09), room(x + length, y + .09), "#74523a30", .65);
+      segment(ctx, room(x + .63, y + .20), room(x + 2.78, y + .2), "#fff3d73d", .5);
+    }
+  }
+
+  const cast = ctx.createLinearGradient(744, 315, 641, 534);
+  cast.addColorStop(0, "#fff5d892");
+  cast.addColorStop(.55, "#fff4d54b");
+  cast.addColorStop(1, "#fff4d500");
+  for (let pane = 0; pane < 3; pane++) {
+    const x = 4.75 + pane * 1.21;
+    polygon(ctx, [room(x, .25), room(x + 1.12, .25), room(x + .18, 5.8), room(x - .94, 5.8)], cast);
+  }
+  const fromCorner = ctx.createLinearGradient(535, 207, 535, 375);
+  fromCorner.addColorStop(0, "#3d3b383e");
+  fromCorner.addColorStop(1, "#3d3b3800");
+  polygon(ctx, edge, fromCorner);
+  ctx.restore();
+
+  const { x, y } = roomEntrance;
+  top(ctx, "room", x + .10, y + .58, .78, .39, 1, "#8e7760", "#c0a488");
+  for (let n = 1; n < 5; n++) {
+    segment(ctx, room(x + .14, y + .58 + n * .064, 1), room(x + .84, y + .58 + n * .064, 1), "#65584985", .6);
+  }
+}
+
+function roomWindow(ctx: Ink) {
+  const start = 4.51, end = 8.64, bottom = 42, top = 126;
+  polygon(ctx, wallPoints("right", start - .11, end + .11, bottom - 8, top + 5, .02), "#7c7771");
+  polygon(ctx, wallPoints("right", start, end, bottom, top, .04), "#fbf8ef");
+  const clear = wallPoints("right", start + .09, end - .09, bottom + 4, top - 5, .05);
+
+  ctx.save();
+  polygonPath(ctx, clear);
+  ctx.clip();
+  const sky = ctx.createLinearGradient(720, 192, 721, 364);
+  sky.addColorStop(0, "#95b6cb");
+  sky.addColorStop(.62, "#dae5e2");
+  sky.addColorStop(1, "#f7e1bf");
+  ctx.fillStyle = sky;
+  ctx.fillRect(675, 171, 290, 226);
+  for (const [slot, offset, width, height, color] of [
+    [4.61, 7, .62, 47, "#798e90"], [5.26, 12, .62, 37, "#a49e8b"], [5.93, 13, .76, 53, "#8e9fa6"],
+    [6.73, 8, .37, 30, "#919b95"], [7.13, 17, .65, 54, "#8a9ba6"], [7.92, 4, .40, 33, "#8b9493"],
+    [8.36, 8, .34, 34, "#9b9d87"],
+  ] as const) {
+    const base = bottom + offset - 18;
+    polygon(ctx, wallPoints("right", slot, slot + width, base, base + height, .055), color);
+    for (let h = 11; h < height - 2; h += 8) {
+      segment(ctx, room(slot + width * .20, .055, base + h), room(slot + width * .80, .055, base + h), "#e3e6d774", 1);
+    }
+  }
+  const glare = ctx.createLinearGradient(730, 228, 881, 293);
+  glare.addColorStop(0, "#f7f7ed61");
+  glare.addColorStop(1, "#f7f7ed09");
+  polygon(ctx, clear, glare);
+  ctx.restore();
+
+  for (const x of [start + 1.37, start + 2.74]) {
+    segment(ctx, room(x, .075, bottom + 1), room(x, .075, top), "#5e625f", 3.2);
+    segment(ctx, room(x - .022, .082, bottom + 2), room(x - .022, .082, top - 1), "#d7d8cb", 1.1);
+  }
+  segment(ctx, room(start + .04, .079, bottom + 24), room(end - .03, .079, bottom + 24), "#6d7069", 2.8);
+  box(ctx, "room", start - .13, -.05, end - start + .27, .24, 4, "#cfc5b4", bottom - 4);
+  segment(ctx, room(start - .18, .025, top + 9), room(end + .17, .025, top + 9), "#7e7c73", 2.4);
+  for (const x of [start - .10, end + .01]) {
+    polygon(ctx, wallPoints("right", x, x + .22, bottom - 4, top + 6, .12), "#e5ddd1", "#c1baac", 1.2);
+    segment(ctx, room(x + .045, .135, bottom - 3), room(x + .045, .135, top + 4), "#c5bbae", 1.1);
+    segment(ctx, room(x + .132, .135, bottom - 1), room(x + .132, .135, top + 4), "#f7ece0", .9);
+  }
+}
 
 function roomLand(ctx: Ink, template: RoomTemplate) {
   const { grain, left, right } = finishes[template];
-  box(ctx, "room", 0, 0, roomWidth, roomDepth, 18, "#b4aa9c", -18);
-  for (let x = 0; x < roomWidth; x++) {
-    for (let y = 0; y < roomDepth; y++) {
-      top(ctx, "room", x, y, 1.005, 1.005, 0, grain[(x + y * 5) % 4], "rgba(117,99,79,.25)");
-      if (template !== "workspace") {
-        segment(ctx, project("room", x + .06, y + .33), project("room", x + .91, y + .33), "#d7b48c77");
-        segment(ctx, project("room", x + .28, y + .7), project("room", x + .82, y + .7), "#f6dfb599");
-      }
-    }
+  roomFloor(ctx, grain);
+  const wallHeight = 145;
+  box(ctx, "room", -.22, -.16, .22, roomDepth + .16, wallHeight, left);
+  box(ctx, "room", 0, -.22, roomWidth, .22, wallHeight, right);
+  for (const [side, end, color] of [
+    ["left", roomDepth, left], ["right", roomWidth, right],
+  ] as const) {
+    const plane = wallPoints(side, 0, end, 0, wallHeight);
+    const wash = ctx.createLinearGradient(plane[3].x, plane[3].y, plane[0].x, plane[0].y);
+    wash.addColorStop(0, tone(color, 11));
+    wash.addColorStop(.79, color);
+    wash.addColorStop(1, tone(color, -17));
+    polygon(ctx, plane, wash);
+    polygon(ctx, wallPoints(side, 0, end, 0, 8, .03), tone(color, -30));
+    polygon(ctx, wallPoints(side, 0, end, 8, 11, .03), tone(color, 15));
   }
-  box(ctx, "room", -.14, -.16, .14, roomDepth + .16, 118, left);
-  box(ctx, "room", 0, -.16, roomWidth, .16, 118, right);
-  box(ctx, "room", -.09, 0, .09, roomDepth, 10, "#e6e0d3");
-  box(ctx, "room", 0, -.09, roomWidth, .09, 10, "#e6e0d3");
-  const windowColor = "#a5d1d8";
-  const windowFrame = "#fff4e5";
-  polygon(ctx, [project("room", 5.8, 0, 32), project("room", 8.6, 0, 32),
-    project("room", 8.6, 0, 91), project("room", 5.8, 0, 91)], windowColor, windowFrame, 5);
-  segment(ctx, project("room", 7.2, .01, 33), project("room", 7.2, .01, 90), windowFrame, 4);
-  segment(ctx, project("room", 5.81, .01, 62), project("room", 8.59, .01, 62), windowFrame, 4);
-  polygon(ctx, [project("room", 0, 3.15, 48), project("room", 0, 4.45, 48),
-    project("room", 0, 4.45, 90), project("room", 0, 3.15, 90)], "#f1d79d", "#e9f1ee", 5);
-  const art = project("room", .017, 3.8, 70);
-  ellipse(ctx, art.x, art.y, 10, 12, "#e3a66f");
-  top(ctx, "room", roomEntrance.x, roomEntrance.y, 1, 1, 1, "#b29e90", "#ddcabb");
+  segment(ctx, room(.01, .01, 11), room(.01, .01, wallHeight), "#4a4c4246", 1.4);
+  segment(ctx, room(-.19, -.14, wallHeight), room(-.19, roomDepth, wallHeight), "#f6f3eade", 1.2);
+  segment(ctx, room(-.12, -.19, wallHeight), room(roomWidth, -.19, wallHeight), "#faf9f0", 1.2);
+  roomWindow(ctx);
+
+  for (const [start, end, lower, upper] of [[3.24, 4.45, 54, 101], [4.64, 5.44, 65, 99]]) {
+    polygon(ctx, wallPoints("left", start + .075, end + .075, lower - 3, upper - 3, .045), "#2f373449");
+    polygon(ctx, wallPoints("left", start, end, lower, upper, .055), "#574b3e");
+    polygon(ctx, wallPoints("left", start + .075, end - .075, lower + 3, upper - 3, .065), "#f2eadb");
+    polygon(ctx, wallPoints("left", start + .2, end - .2, lower + 9, upper - 9, .068), "#bdad8b");
+    const centre = room(.075, (start + end) / 2, lower + (upper - lower) * .53);
+    ellipse(ctx, centre.x + 1.5, centre.y - 2.8, 9, 9, "#905d44");
+    segment(ctx, room(.08, start + .22, lower + 10), room(.08, end - .22, lower + 10), "#d4c5a4", 1.2);
+  }
+  polygon(ctx, wallPoints("left", 5.67, 5.97, 13, 25, .045), "#eee8dd", "#817e73", 1);
+  for (const spot of [5.76, 5.88]) {
+    const socket = room(.05, spot, 18.5);
+    ellipse(ctx, socket.x, socket.y, 1.4, 1.8, "#6b665f");
+  }
 }
 
 function roomProgress(ctx: Ink, progress: number) {
-  for (let i = 0; i < 4; i++) {
-    const light = project("room", 6.1 + i * .72, .02, 105);
-    const earned = progress >= (i + 1) * 25;
-    ellipse(ctx, light.x, light.y, earned ? 7 : 5, earned ? 7 : 5, earned ? "#edb963" : "#b4bfba");
-    if (earned) ellipse(ctx, light.x, light.y, 3.3, 3.3, "#ffefb7");
-  }
-  segment(ctx, project("room", .01, 1, 96), project("room", .01, 2.7, 96), "#849ba9", 6);
+  polygon(ctx, wallPoints("left", .88, 2.81, 88, 101, .038), "#625e54", "#c7bcab");
+  segment(ctx, room(.04, 1, 94), room(.04, 2.7, 94), "#928c7e", 2.3);
   if (progress > 0) {
-    segment(ctx, project("room", .03, 1, 96), project("room", .03, 1 + 1.7 * progress / 100, 96), "#eec782", 6);
+    segment(ctx, room(.045, 1, 94), room(.045, 1 + 1.7 * progress / 100, 94), "#ffd68b", 3.2);
+  }
+  for (let i = 0; i < 4; i++) {
+    const light = room(.045, 1.29 + i * .41, 98);
+    const earned = progress >= (i + 1) * 25;
+    ellipse(ctx, light.x, light.y, 1.7, 1.7, earned ? "#ffe6ad" : "#b8b0a3");
   }
 }
 
@@ -317,53 +432,149 @@ function drawGround(ctx: Ink, mode: ViewMode, template: RoomTemplate) {
   ctx.drawImage(layer, 0, 0);
 }
 
-function piece(ctx: Ink, item: RoomItem) {
+function roomShadow(ctx: Ink, p: Point, width: number, depth: number) {
+  ctx.save();
+  ctx.translate(p.x + 6, p.y + 2);
+  ctx.scale(width * 23 + 13, depth * 10 + 11);
+  const gradient = ctx.createRadialGradient(0, 0, .12, 0, 0, 1);
+  gradient.addColorStop(0, "#3f30285b");
+  gradient.addColorStop(.55, "#3f302830");
+  gradient.addColorStop(1, "#3f302800");
+  ellipse(ctx, 0, 0, 1, 1, gradient);
+  ctx.restore();
+}
+
+function planter(ctx: Ink, p: Point, color: string, scale: number) {
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.scale(scale, scale);
+  const clay = ctx.createLinearGradient(-17, -12, 17, -12);
+  clay.addColorStop(0, "#b57f64");
+  clay.addColorStop(.42, "#d8a186");
+  clay.addColorStop(1, "#8e5e4d");
+  polygon(ctx, [{ x: -16, y: -19 }, { x: 16, y: -19 }, { x: 10, y: -2 }, { x: -10, y: -2 }], clay);
+  ellipse(ctx, 0, -2, 10, 3.4, "#aa735b");
+  ellipse(ctx, 0, -19, 16, 6.6, "#d1a18a");
+  ellipse(ctx, 0, -19, 12, 3.4, "#4b4137");
+  for (const [x, y, length, spread] of [
+    [-19, -51, -23, 12], [12, -59, 23, 12], [-9, -67, -16, 10],
+    [13, -39, 24, 10], [-14, -34, -19, 8], [3, -56, 6, 9],
+  ]) {
+    const end = { x: x + length * .35, y: y - spread * .44 };
+    segment(ctx, { x: 0, y: -20 }, { x, y }, "#4c6744", 1.7);
+    ctx.beginPath();
+    ctx.moveTo(x * .42, y + 9);
+    ctx.quadraticCurveTo(end.x - length * .20, end.y - spread, end.x, end.y);
+    ctx.quadraticCurveTo(end.x - length * .03, end.y + spread, x * .42, y + 9);
+    ctx.fillStyle = tone(color, (x + y) % 21);
+    ctx.fill();
+    segment(ctx, { x: x * .59, y: y + 6 }, end, "#dde3c351", .7);
+  }
+  ctx.restore();
+}
+
+function piece(ctx: Ink, item: RoomItem, preview = false) {
   const { x, y, color, rotation } = item;
   const { width, depth } = footprint(item);
   const w = width - .19, d = depth - .19;
   const block = (ox: number, oy: number, wi: number, de: number, h: number, c: string, z = 0) =>
     box(ctx, "room", x + .1 + ox, y + .1 + oy, wi, de, h, c, z);
+  const surface = (ox: number, oy: number, wi: number, de: number, z: number, c: string, line?: string) =>
+    top(ctx, "room", x + .1 + ox, y + .1 + oy, wi, de, z, c, line);
+  const at = (ox: number, oy: number, z = 0) => room(x + .1 + ox, y + .1 + oy, z);
   const isY = rotation % 2 === 0;
   if (item.kind === "rug") {
-    top(ctx, "room", x + .08, y + .08, width - .16, depth - .16, 2, color);
-    top(ctx, "room", x + .19, y + .18, width - .38, depth - .38, 3, tone(color, 8), tone(color, 35));
-    top(ctx, "room", x + width * .43, y + depth * .43, width * .14, depth * .14, 3, tone(color, 27));
+    surface(0, 0, w, d, 2, tone(color, -28), "#504c4170");
+    surface(.065, .065, w - .13, d - .13, 3, tone(color, -9), "#ece6d28d");
+    for (let band = 1; band < Math.floor(d * 6); band++) {
+      const oy = band / 6;
+      if (oy < d - .10) segment(ctx, at(.09, oy, 3), at(w - .09, oy, 3), band % 4 === 0 ? "#ede5d995" : "#f8eadf3d", .55);
+    }
+    for (const oy of [.14, d - .14]) segment(ctx, at(.10, oy, 4), at(w - .10, oy, 4), "#ede5d9c4", 1.6);
     return;
   }
-  top(ctx, "room", x + .12, y + .15, w, d, 1, "rgba(68,57,49,.15)");
+  const middle = room(x + width / 2, y + depth / 2);
+  if (!preview) roomShadow(ctx, middle, width, depth);
   if (item.kind === "plant") {
-    const p = project("room", x + width / 2, y + depth / 2);
-    block(w * .25, d * .25, w * .5, d * .5, 23, "#c38c70");
-    segment(ctx, { x: p.x, y: p.y - 20 }, { x: p.x - 1, y: p.y - 55 }, "#477a5d", 4);
-    ellipse(ctx, p.x - 12, p.y - 44, 14, 8, tone(color, -12));
-    ellipse(ctx, p.x + 12, p.y - 55, 17, 9, color);
-    ellipse(ctx, p.x - 3, p.y - 66, 13, 9, tone(color, 17));
+    planter(ctx, middle, color, item.scale === 2 ? 1.28 : .88);
     return;
   }
   if (item.kind === "lamp") {
-    const p = project("room", x + width / 2, y + depth / 2);
-    ellipse(ctx, p.x, p.y, 13, 6, "#947b61");
-    segment(ctx, { x: p.x, y: p.y }, { x: p.x, y: p.y - 62 }, "#997857", 4);
+    const p = middle;
+    ellipse(ctx, p.x, p.y, 12, 5, "#575448");
+    ellipse(ctx, p.x, p.y - 1.8, 10, 4, "#9a8c71");
+    segment(ctx, { x: p.x, y: p.y - 2 }, { x: p.x, y: p.y - 66 }, "#595345", 3.4);
+    segment(ctx, { x: p.x - .8, y: p.y - 3 }, { x: p.x - .8, y: p.y - 59 }, "#a19277", .8);
+    const shade = ctx.createLinearGradient(p.x - 17, 0, p.x + 17, 0);
+    shade.addColorStop(0, tone(color, -16));
+    shade.addColorStop(.37, tone(color, 17));
+    shade.addColorStop(1, tone(color, -27));
     polygon(ctx, [{ x: p.x - 10, y: p.y - 65 }, { x: p.x + 10, y: p.y - 65 },
-      { x: p.x + 17, y: p.y - 44 }, { x: p.x - 17, y: p.y - 44 }], color);
-    ellipse(ctx, p.x, p.y - 45, 17, 4, tone(color, 16));
+      { x: p.x + 17, y: p.y - 44 }, { x: p.x - 17, y: p.y - 44 }], shade);
+    ellipse(ctx, p.x, p.y - 44, 17, 3.8, tone(color, -20));
+    ellipse(ctx, p.x, p.y - 44, 9, 2.3, "#f8d89b");
     return;
   }
   if (item.kind === "table" || item.kind === "desk") {
-    for (const ox of [.05, w - .17]) for (const oy of [.05, d - .17]) block(ox, oy, .12, .12, 29, "#97704f");
-    block(0, 0, w, d, 8, color, 29);
+    for (const ox of [.09, w - .19]) for (const oy of [.08, d - .18]) block(ox, oy, .10, .10, 33, "#474543");
+    block(.06, .07, w - .12, d - .14, 6, "#5f5144", 27);
+    block(0, 0, w, d, 4.5, color, 33);
+    for (let grain = 1; grain <= 4; grain++) {
+      const offset = grain * .152;
+      segment(ctx, at(w * .05, d * offset, 37.55), at(w * (.79 + grain * .04), d * offset, 37.55), "#75563c48", .64);
+    }
     if (item.kind === "desk") {
-      block(w * .24, d * .28, w * .31, d * .33, 4, "#ced3d7", 37);
-      block(w * .24, d * .29, isY ? w * .31 : .08, isY ? .08 : d * .33, 17, "#576675", 40);
-      block(w * .72, d * .38, .15, .16, 6, "#e9b67d", 37);
-    } else block(w * .58, d * .32, .22, .3, 4, "#f3ddd1", 37);
+      const front = isY ? (rotation === 0 ? 1 : 0) : (rotation === 1 ? 0 : 1);
+      const monitorY = d * (front === 1 ? .22 : .78);
+      const monitorX = w * (front === 1 ? .24 : .76);
+      const monitorPoint = (u: number, z: number) => isY ? at(w * (.31 + u), monitorY, z) : at(monitorX, d * (.22 + u), z);
+      block(isY ? w * .46 : monitorX - .10, isY ? monitorY - .10 : d * .36,
+        isY ? w * .17 : .20, isY ? .20 : d * .22, 2, "#3d474b", 37.6);
+      segment(ctx, monitorPoint(.22, 38), monitorPoint(.22, 48), "#373c40", 4.5);
+      polygon(ctx, [monitorPoint(0, 47), monitorPoint(.43, 47), monitorPoint(.43, 73), monitorPoint(0, 73)], "#31373a", "#212629", 2.7);
+      const panel = [monitorPoint(.026, 50), monitorPoint(.404, 50), monitorPoint(.404, 70), monitorPoint(.026, 70)];
+      const light = ctx.createLinearGradient(panel[3].x, panel[3].y, panel[1].x, panel[1].y);
+      light.addColorStop(0, "#b7cdbc");
+      light.addColorStop(.46, "#618198");
+      light.addColorStop(1, "#2e445b");
+      polygon(ctx, panel, light);
+      for (let line = 0; line < 3; line++) {
+        segment(ctx, monitorPoint(.08, 64 - line * 4), monitorPoint(.16 + line * .041, 64 - line * 4), "#e8e5d7a6", .8);
+      }
+      const keyX = isY ? w * .32 : w * (front === 1 ? .54 : .19);
+      const keyY = isY ? d * (front === 1 ? .68 : .18) : d * .29;
+      const keyWidth = w * (isY ? .33 : .19), keyDepth = d * (isY ? .20 : .41);
+      block(keyX, keyY, keyWidth, keyDepth, 1.7, "#ddd7c9", 37.6);
+      for (let line = 1; line < 4; line++) {
+        const keyLine = keyY + line * keyDepth / 5;
+        segment(ctx, at(keyX + .024, keyLine, 39.4), at(keyX + keyWidth - .025, keyLine, 39.4), "#7f7771", .63);
+      }
+      const mouse = at(keyX + keyWidth + .115, keyY + keyDepth * .67, 38.1);
+      ellipse(ctx, mouse.x, mouse.y, 4, 3.1, "#e6ddd3");
+      const notebook = at(w * .075, d * .58, 38);
+      block(w * .08, d * .68, w * .16, d * .21, 2.5, "#686f58", 37.55);
+      segment(ctx, notebook, { x: notebook.x + 9, y: notebook.y + 3 }, "#b99970", 1.6);
+      if (isY) planter(ctx, at(w * .84, d * .29, 38), "#547657", .29);
+    } else {
+      block(w * .53, d * .26, w * .17, d * .31, 3, "#e0d6b9", 37.6);
+      block(w * .52, d * .25, w * .19, d * .33, .8, "#852e34", 40.6);
+      const mug = at(w * .32, d * .45, 41);
+      ellipse(ctx, mug.x + 4.5, mug.y + 1.8, 2.6, 2.4, "#79695b");
+      ellipse(ctx, mug.x, mug.y + 2.5, 5, 4, "#e0c3a2");
+      ellipse(ctx, mug.x, mug.y - 1, 5, 2.6, "#6c4d39");
+    }
     return;
   }
   if (item.kind === "cabinet") {
-    block(0, 0, w, d, 54, color);
-    block(.06, .06, w - .12, d - .12, 4, tone(color, 15), 54);
-    const handle = project("room", x + w * .52, y + d + .11, 28);
-    segment(ctx, { x: handle.x, y: handle.y - 5 }, { x: handle.x, y: handle.y + 5 }, "#e9dccc", 3);
+    block(.10, .10, w - .20, d - .20, 5, "#63584d");
+    block(0, 0, w, d, 51, color, 5);
+    block(-.024, -.018, w + .048, d + .036, 3, "#a5886a", 56);
+    const door = (u: number, z: number) => isY ? at(w * u, d + .012, z) : at(w + .012, d * u, z);
+    for (const offset of [.05, .51]) {
+      polygon(ctx, [door(offset, 8), door(offset + .43, 8), door(offset + .43, 53), door(offset, 53)],
+        tone(color, 3), tone(color, -29));
+      segment(ctx, door(offset + (offset < .5 ? .37 : .058), 34), door(offset + (offset < .5 ? .37 : .058), 27), "#493f37", 2.4);
+    }
     return;
   }
   if (item.kind === "stool") {
@@ -374,9 +585,19 @@ function piece(ctx: Ink, item: RoomItem) {
     return;
   }
   if (item.kind === "shelf") {
-    block(0, 0, w, d, 48, color);
-    block(.11, .11, w - .22, d - .22, 5, tone(color, 16), 48);
-    for (let n = 0; n < 4; n++) block(w * .18 + (isY ? n * w * .16 : 0), d * .18 + (isY ? 0 : n * d * .16), .16, .22, 12 + n % 2 * 4, ["#c98d7c", "#e4b873", "#9a9cca", "#b4c7a5"][n], 53);
+    block(0, 0, w, d, 4, "#5f5547", 1);
+    block(0, 0, isY ? w : .08, isY ? .08 : d, 46, tone(color, -38), 5);
+    for (const z of [5, 22, 43]) block(0, 0, w, d, 2.7, color, z);
+    for (const end of [0, 1]) {
+      block(isY && end ? w - .095 : 0, !isY && end ? d - .095 : 0,
+        isY ? .095 : w, isY ? d : .095, 43, color, 3);
+    }
+    for (let n = 0; n < 5; n++) {
+      const size = .13 + n % 2 * .038;
+      block(w * .18 + (isY ? n * w * .105 : 0), d * .21 + (isY ? 0 : n * d * .112),
+        isY ? size : .30, isY ? .28 : size, 11 + n % 3 * 2.5,
+        ["#a16b59", "#bf9b6c", "#5e7381", "#dad0b9", "#6e7857"][n], 24.7);
+    }
     return;
   }
   const isBed = item.kind === "bed";
@@ -417,9 +638,13 @@ function avatar(ctx: Ink, mode: ViewMode, person: GamePresence, tick: number, di
   const multiplier = mode === "room" ? 1.31 : 1;
   ctx.scale(multiplier, multiplier);
   ellipse(ctx, 2, 1, 13, 6, "rgba(32,54,60,.21)");
-  if (ghost) ellipse(ctx, 0, 1, 18, 8, "rgba(33,113,144,.28)");
+  if (ghost) ellipse(ctx, 0, 1, 18, 8, "rgba(33,113,144,.30)");
   segment(ctx, { x: -5, y: -12 }, { x: -5 - sway, y: -1 }, "#39495d", 5);
   segment(ctx, { x: 5, y: -12 }, { x: 5 + sway, y: -1 }, "#39495d", 5);
+  if (mode === "room") {
+    ellipse(ctx, -5 - sway + dx, -.8, 4.1, 2.1, "#343637");
+    ellipse(ctx, 5 + sway + dx, -.8, 4.1, 2.1, "#343637");
+  }
   const leftHand = person.emote && gesture !== "think" ? { x: -17 + hand, y: -39 } : { x: -12 + sway, y: -13 };
   const rightHand = person.emote && gesture === "celebrate" ? { x: 16 - hand, y: -40 }
     : person.emote && gesture === "think" ? { x: 6, y: -36 } : { x: 12 - sway, y: -13 };
@@ -429,6 +654,10 @@ function avatar(ctx: Ink, mode: ViewMode, person: GamePresence, tick: number, di
   ctx.beginPath();
   ctx.roundRect(-10, -31, 20, 21, 6);
   ctx.fill();
+  if (mode === "room") {
+    segment(ctx, { x: -8, y: -17 }, { x: -7, y: -13 }, tone(outfit, -25), 1.4);
+    segment(ctx, { x: 8, y: -24 }, { x: 7, y: -16 }, tone(outfit, 19), 1.1);
+  }
   if (person.avatar === 1 || person.avatar === 3) ellipse(ctx, 0, -41, 12, 15, "#473c42");
   ellipse(ctx, 0, -44, 10.5, 11.5, back ? "#434046" : skin);
   ellipse(ctx, -.5, -51, 10, 5.5, "#434046");
@@ -454,6 +683,17 @@ function avatar(ctx: Ink, mode: ViewMode, person: GamePresence, tick: number, di
   ctx.restore();
 }
 
+function roomIndicator(ctx: Ink, item: RoomItem, fill: string, edge: string, dashed = false) {
+  const { x, y } = item;
+  const { width, depth } = footprint(item);
+  const corners = [room(x, y, 4), room(x + width, y, 4), room(x + width, y + depth, 4), room(x, y + depth, 4)];
+  ctx.save();
+  polygon(ctx, corners, fill, "#f9f9efbf", 4.5);
+  if (dashed) ctx.setLineDash([6, 4]);
+  polygon(ctx, corners, "#00000000", edge, 2.5);
+  ctx.restore();
+}
+
 export function drawScene(ctx: Ink, frame: Frame) {
   const { mode, zoom, shift, player, items, selected, ghost, route, remote } = frame;
   ctx.clearRect(0, 0, sceneWidth, sceneHeight);
@@ -470,10 +710,11 @@ export function drawScene(ctx: Ink, frame: Frame) {
     roomProgress(ctx, frame.progress);
     for (const item of items) {
       const { width, depth: d } = footprint(item);
-      if (item.id === selected) top(ctx, "room", item.x, item.y, width, d, 2, "#76a7d26b", "#2d6aa2");
       if (item.kind === "rug") piece(ctx, item);
       else depth.push({ z: item.x + item.y + width + d - .08, draw: () => piece(ctx, item) });
     }
+    const chosen = items.find(({ id }) => id === selected);
+    if (chosen) roomIndicator(ctx, chosen, "#78b0d24b", "#205975");
   }
   for (const point of route.slice(0, 25)) {
     const p = project(mode, point.x + .5, point.y + .5, 2);
@@ -485,12 +726,10 @@ export function drawScene(ctx: Ink, frame: Frame) {
   depth.sort((a, b) => a.z - b.z).forEach(({ draw }) => draw());
   if (mode === "city") for (const place of landmarks) pin(ctx, place);
   if (ghost) {
-    const { x, y } = ghost.item;
-    const size = footprint(ghost.item);
-    top(ctx, mode, x, y, size.width, size.depth, 2, ghost.valid ? "#207e6e56" : "#a63d3b63", ghost.valid ? "#276d61" : "#a63d3b");
+    roomIndicator(ctx, ghost.item, ghost.valid ? "#207e6e56" : "#a63d3b63", ghost.valid ? "#206252" : "#a23231", true);
     ctx.save();
-    ctx.globalAlpha = .55;
-    piece(ctx, ghost.item);
+    ctx.globalAlpha = .62;
+    piece(ctx, ghost.item, true);
     ctx.restore();
   }
   ctx.restore();

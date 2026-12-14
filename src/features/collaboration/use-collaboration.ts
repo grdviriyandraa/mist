@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GamePresence, Language, RoomItem, RoomTemplate } from "../../game/world";
-import type { FurnitureChange, RoomCommand, RoomResponse, RoomSnapshot } from "./contracts";
+import type { FurnitureChange, RoomCommand, RoomResponse, RoomSnapshot, SharedFurniture } from "./contracts";
 
 const roomStorage = "mist-together-room";
 const acceptedStorage = "mist-together-accepted";
 const endpoint = "/api/collaboration";
+
+export type FurnitureSaveResult = { ok: true; furniture: SharedFurniture[] } | { ok: false };
 
 class ResponseError extends Error {
   constructor(readonly status: number, message: string) {
@@ -55,6 +57,8 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
   const [status, setStatus] = useState<"idle" | "connected" | "connecting" | "offline">("idle");
   const [busy, setBusy] = useState(false);
   const [inviteUrl, setInviteUrl] = useState("");
+  const [restored, setRestored] = useState<{ inviteToken?: string }>();
+  const restoring = !restored || restored.inviteToken !== inviteToken;
   const live = useRef<RoomSnapshot>(undefined);
   const epoch = useRef(0);
   const sending = useRef(false);
@@ -105,10 +109,12 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
         saved = localStorage.getItem(roomStorage);
       }
     } catch { /* Optional storage. */ }
-    if (!saved) return;
     let disposed = false;
     let retry: ReturnType<typeof setTimeout>;
     const currentEpoch = epoch.current;
+    const finish = () => {
+      if (!disposed) setRestored({ inviteToken });
+    };
     async function restore(savedId: string) {
       try {
         const result = await request(undefined, savedId);
@@ -116,15 +122,20 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
           applySnapshot(result.room, currentEpoch);
           setNotice(undefined);
         }
+        finish();
       } catch (error) {
-        if (disposed || currentEpoch !== epoch.current) return;
+        if (disposed || currentEpoch !== epoch.current) {
+          finish();
+          return;
+        }
         handleError(error, currentEpoch);
         if (!(error instanceof ResponseError) || error.status >= 500) {
           retry = setTimeout(() => void restore(savedId), 1250);
-        }
+        } else finish();
       }
     }
-    void restore(saved);
+    if (saved) void restore(saved);
+    else queueMicrotask(finish);
     return () => {
       disposed = true;
       clearTimeout(retry);
@@ -165,7 +176,7 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
     };
   }, [roomId, applySnapshot, handleError]);
 
-  const submit = useCallback(async (input: RoomCommand) => {
+  const submit = useCallback(async (input: RoomCommand, onAcknowledged?: (room: RoomSnapshot | undefined) => void) => {
     if (sending.current) {
       setNotice("busy");
       return false;
@@ -186,6 +197,7 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
       }
       if (input.action === "leave") abandon();
       else applySnapshot(result.room, currentEpoch);
+      onAcknowledged?.(result.room);
       if (result.invite) setInviteUrl(new URL(`/lab/invite/${result.invite}`, location.origin).href);
       return true;
     } catch (error) {
@@ -223,16 +235,19 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
     }, Math.max(0, 235 - (Date.now() - lastPose.current)));
   }, [handleError]);
 
-  const updateFurniture = useCallback((next: RoomItem[], base?: RoomSnapshot["furniture"]) => {
+  const saveFurniture = useCallback(async (next: RoomItem[], base?: SharedFurniture[]): Promise<FurnitureSaveResult> => {
     const current = live.current;
-    if (!current) return Promise.resolve(false);
+    if (!current) return { ok: false };
     const changes = difference(base ?? current.furniture, next);
-    if (!changes.length) return Promise.resolve(true);
-    return submit({ action: "edit", roomId: current.id, operationId: operationId(), changes });
+    let saved: RoomSnapshot | undefined = current;
+    if (changes.length && !await submit({ action: "edit", roomId: current.id, operationId: operationId(), changes }, (room) => { saved = room; })) {
+      return { ok: false };
+    }
+    return saved?.id === current.id ? { ok: true, furniture: saved.furniture } : { ok: false };
   }, [submit]);
 
   return {
-    room, busy, status, notice, inviteUrl, publishPresence, updateFurniture,
+    room, busy, status, notice, restoring, inviteUrl, publishPresence, saveFurniture,
     create: (name: string, furniture?: RoomItem[], template?: RoomTemplate) => submit({ action: "create", name, furniture, template }),
     accept: (name: string) => inviteToken ? submit({ action: "accept", invite: inviteToken, name }) : Promise.resolve(false),
     generateInvite: () => room ? submit({ action: "invite", roomId: room.id }) : Promise.resolve(false),

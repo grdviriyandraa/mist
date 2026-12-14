@@ -8,7 +8,7 @@ import {
   ChevronRight, CircleAlert, Clock3, Compass, House, ListChecks, Plus, ReceiptText, ShieldCheck, Sparkles, Target, Wallet, X,
 } from 'lucide-react'
 import { scenarios } from '@/game/world'
-import { allocateGoalPreview, bills, capacity, demoRent, matchBlend, personas, suitableProduct } from './model'
+import { allocateGoalPreview, bills, capacity, demoRent, matchBlend, maxFinanceAmount, personas, suitableProduct } from './model'
 import type { EventKind, FinanceOperation, GoalPriority, IncomeSource, LedgerEvent, Outcome, Persona, Plan, ProductChoice, ProductId, Style } from './model'
 import type { FinanceSnapshot } from './store'
 import styles from './finance.module.css'
@@ -24,6 +24,7 @@ interface Props {
   initialView?: string
   mode?: Persona
   scenario?: keyof typeof scenarios
+  furnishingEstimate?: number
 }
 
 const allViews: View[] = ['onboarding', 'workspace', 'blend', 'plan', 'fund', 'payments', 'goals']
@@ -99,7 +100,7 @@ async function requestFinance(persona: Persona, options?: RequestInit): Promise<
 
 type Confirm = { operation: FinanceOperation; title: string; description: string }
 
-export default function FinanceExperience({ language, onOpenLab, onProgress, initialView, mode = 'raka', scenario }: Props) {
+export default function FinanceExperience({ language, onOpenLab, onProgress, initialView, mode = 'raka', scenario, furnishingEstimate }: Props) {
   const [navigation, setNavigation] = useState<{ preset?: string; view: View }>(() => ({ preset: initialView, view: normalizeView(initialView) }))
   const view = navigation.preset === initialView ? navigation.view : normalizeView(initialView)
   const [snapshot, setSnapshot] = useState<FinanceSnapshot | null>(null)
@@ -238,7 +239,7 @@ export default function FinanceExperience({ language, onOpenLab, onProgress, ini
             <Blend language={language} current={data.blend} busy={busy} onChoose={(style) => void commit({ type: 'blend', style }, 'plan')} />
           )}
           {view === 'plan' && (
-            <PlanPanel key={data.plan.version} data={data} language={language} busy={busy} scenario={scenario} onApprove={(plan) => review(
+            <PlanPanel key={data.plan.version} data={data} language={language} busy={busy} scenario={scenario} furnishingEstimate={furnishingEstimate} onApprove={(plan) => review(
               { type: 'approve', expectedVersion: data.plan.version, plan },
               t('Setujui rencana simulasi?', 'Approve this simulated plan?'),
               t(`Targetmu ${money(plan.target)} dengan buffer ${money(plan.buffer)}.`, `Your target is ${money(plan.target)} with a ${money(plan.buffer)} reserve.`),
@@ -309,9 +310,10 @@ function Workspace({ data, language, names, onNavigate }: BaseProps & { names: R
       <div className={styles.balanceCard}>
         <div><Wallet size={19} aria-hidden="true" /><span>{t('Dompet simulasi', 'Demo wallet')}</span></div>
         <span className={styles.accountName}>{personas[owner].name} • My Lab</span>
-        <span className={styles.balanceLabel}>{t('Dana tersedia', 'Available funds')}</span>
+        <span className={styles.balanceLabel}>{t('Saldo tercatat', 'Recorded balance')}</span>
         <strong>{money(financials.balance)}</strong>
-        <span className={styles.balanceExtra}>{t('Termasuk buffer', 'Reserve included')} {money(financials.buffer)}</span>
+        <span className={styles.balanceExtra}>{t('Buffer rencana', 'Planned reserve')} {money(financials.buffer)}</span>
+        <span className={styles.balanceExtra}>{t('Saldo setelah buffer', 'Balance after reserve')} {money(Math.max(0, financials.balance - financials.buffer))}</span>
       </div>
       <div className={styles.goalCard}>
         <div className={styles.goalIcon}><Target size={23} aria-hidden="true" /></div>
@@ -385,10 +387,15 @@ function Blend({ language, current, busy, onChoose }: {
 }
 
 function MoneyField({ name, value, onChange, min = 0 }: { name: string; value: number; onChange: (value: number) => void; min?: number }) {
-  return <label className={styles.field}>{name}<span><span>Rp</span><input type="number" inputMode="numeric" min={min} max={100_000_000_000} step={1} required value={value} onChange={(event) => onChange(Number(event.target.value))} /></span></label>
+  return <label className={styles.field}>{name}<span><span>Rp</span><input type="number" inputMode="numeric" min={min} max={maxFinanceAmount} step={1} required value={value} onChange={(event) => onChange(Number(event.target.value))} /></span></label>
 }
 
-function PlanPanel({ data, language, busy, scenario, onApprove }: BaseProps & { busy: boolean; scenario: Props['scenario']; onApprove: (plan: Draft) => void }) {
+function PlanPanel({ data, language, busy, scenario, furnishingEstimate, onApprove }: BaseProps & {
+  busy: boolean
+  scenario: Props['scenario']
+  furnishingEstimate?: number
+  onApprove: (plan: Draft) => void
+}) {
   const t = (id: string, en: string) => language === 'id' ? id : en
   const money = (value: number) => formatMoney(value, language)
   const [draft, setDraft] = useState<Draft>({
@@ -397,9 +404,9 @@ function PlanPanel({ data, language, busy, scenario, onApprove }: BaseProps & { 
   })
   const plan = capacity(draft.income, draft.expenses, 0, draft.buffer, draft.contribution)
   const [costs, setCosts] = useState({ current: 3_800_000, future: 4_500_000 })
-  const commute = scenario ? scenarios[scenario] : null
-  const scenarioExpense = commute ? personas[data.owner].expenses - demoRent + commute.rent : null
   const [appliedScenario, setAppliedScenario] = useState<Props['scenario']>()
+  const setup = typeof furnishingEstimate === 'number' && Number.isSafeInteger(furnishingEstimate) && furnishingEstimate >= 0 && furnishingEstimate <= maxFinanceAmount
+    ? furnishingEstimate : undefined
   const creator = data.owner === 'dimas'
   const gap = Math.max(0, costs.future - costs.current)
   const headroom = Math.max(0, draft.income - draft.expenses - draft.buffer)
@@ -413,7 +420,22 @@ function PlanPanel({ data, language, busy, scenario, onApprove }: BaseProps & { 
     ['contribution', t('Kontribusi yang diinginkan', 'Desired contribution')],
     ['target', t('Target tujuan', 'Goal target'), 1],
   ]
-  return <><form className={styles.panel} onSubmit={(event) => { event.preventDefault(); onApprove(draft) }}>
+  return <>
+    {scenario ? <HousingForecast key={scenario} scenario={scenarios[scenario]} language={language} setup={setup}
+      baseEssentials={personas[data.owner].expenses - demoRent}
+      appliedExpenses={appliedScenario === scenario ? draft.expenses : undefined}
+      onApply={(expenses) => {
+        setDraft((previous) => ({ ...previous, expenses }))
+        setCosts((previous) => ({ ...previous, future: expenses }))
+        setAppliedScenario(scenario)
+      }}
+    /> : setup !== undefined && <section className={styles.panel} aria-label={t('Furnitur ruang', 'Room furnishings')}>
+      <h2>{t('Furnitur ruang', 'Room furnishings')}</h2>
+      <dl className={styles.allocations}>
+        <div><dt>{t('Estimasi furnitur sekali beli', 'One-time furnishing estimate')}</dt><dd>{money(setup)}</dd></div>
+      </dl>
+    </section>}
+    <form className={styles.panel} onSubmit={(event) => { event.preventDefault(); onApprove(draft) }}>
     <div className={styles.panelHeading}><h2>{t('Anggaran untuk satu bulan', 'One-month budget')}</h2>
       {data.approvedPlan && <span className={styles.tag}>{t('Disetujui', 'Approved')} v{data.approvedPlan.version}</span>}
     </div>
@@ -431,22 +453,6 @@ function PlanPanel({ data, language, busy, scenario, onApprove }: BaseProps & { 
         setDraft((previous) => ({ ...previous, [key]: value }))
       }} />)}
     </div>
-    {commute && scenarioExpense !== null && <div className={styles.forecast}>
-      <House size={19} aria-hidden="true" />
-      <div>
-        <strong>{t('Estimasi hunian dari Lab', 'Housing estimate from the Lab')}</strong>
-        <p>{t(commute.id, commute.en)} · {money(commute.rent)} {t('per bulan', 'per month')} · {commute.commute} {t('menit perjalanan', 'minutes of commute')}</p>
-        <p>{t(
-          `Isi kebutuhan dan tagihan pada rancangan dengan ${money(scenarioExpense)}. Tagihan sewa simulasi tetap ${money(demoRent)}.`,
-          `Use ${money(scenarioExpense)} for essentials and obligations in this draft. The simulated rent bill stays at ${money(demoRent)}.`,
-        )}</p>
-        <button type="button" className={styles.secondary} onClick={() => {
-          setDraft((previous) => ({ ...previous, expenses: scenarioExpense }))
-          setAppliedScenario(scenario)
-        }}>{t('Gunakan estimasi hunian', 'Use housing estimate')}</button>
-        {appliedScenario === scenario && <p role="status">{t('Estimasi diterapkan ke rancangan anggaran.', 'Estimate applied to the budget draft.')}</p>}
-      </div>
-    </div>}
     {creator && <button type="button" className={styles.secondary}
       onClick={() => setDraft((previous) => ({ ...previous, income: 4_200_000 }))}>
       {t('Uji proyeksi turun ke Rp4.200.000', 'Try a lower Rp4,200,000 projection')}
@@ -463,6 +469,50 @@ function PlanPanel({ data, language, busy, scenario, onApprove }: BaseProps & { 
     <p>{t('Selisih biaya', 'Monthly increase')} <strong>{money(gap)}</strong> · {t('Setoran latihan yang layak', 'Affordable rehearsal')} <strong>{money(rehearsal)}</strong></p>
     <button type="submit" className={styles.primary} disabled={busy}>{t('Tinjau persetujuan', 'Review approval')} <ArrowRight size={16} aria-hidden="true" /></button>
   </form><MultiGoalPreview language={language} feasible={plan.saving} contribution={data.plan.contribution} /></>
+}
+
+function HousingForecast({ scenario, language, setup, baseEssentials, appliedExpenses, onApply }: {
+  scenario: (typeof scenarios)[keyof typeof scenarios]
+  language: Locale
+  setup?: number
+  baseEssentials: number
+  appliedExpenses?: number
+  onApply: (expenses: number) => void
+}) {
+  const t = (id: string, en: string) => language === 'id' ? id : en
+  const money = (value: number) => formatMoney(value, language)
+  const titleId = useId()
+  const [rent, setRent] = useState(scenario.rent)
+  const [essentials, setEssentials] = useState(baseEssentials)
+  const recurring = rent + essentials
+  const valid = [rent, essentials].every((value) => Number.isSafeInteger(value) && value >= 0) && recurring <= maxFinanceAmount
+  return <section className={styles.panel} aria-labelledby={titleId}>
+    <div className={styles.forecastTitle}>
+      <House size={20} aria-hidden="true" />
+      <div>
+        <h2 id={titleId}>{t('Estimasi hunian dari Lab', 'Housing estimate from the Lab')}</h2>
+        <p>{t(scenario.id, scenario.en)} · {scenario.commute} {t('menit perjalanan', 'minutes of commute')}</p>
+      </div>
+    </div>
+    <div className={styles.fieldGrid}>
+      <MoneyField name={t('Estimasi sewa per bulan', 'Estimated monthly rent')} value={rent} onChange={setRent} />
+      <MoneyField name={t('Kebutuhan rutin lain per bulan', 'Other monthly essentials')} value={essentials} onChange={setEssentials} />
+    </div>
+    {valid ? <dl className={styles.allocations} aria-live="polite">
+      <div><dt>{t('Estimasi kebutuhan bulanan', 'Estimated monthly essentials')}</dt><dd>{money(recurring)}</dd></div>
+      {setup !== undefined && <>
+        <div><dt>{t('Estimasi furnitur sekali beli', 'One-time furnishing estimate')}</dt><dd>{money(setup)}</dd></div>
+        <div><dt>{t('Estimasi pengeluaran bulan pertama', 'Estimated first-month costs')}</dt><dd>{money(recurring + setup)}</dd></div>
+      </>}
+    </dl> : <p role="status">{t('Masukkan nominal rupiah bulat dalam batas anggaran.', 'Enter whole rupiah amounts within the budget limit.')}</p>}
+    {setup === undefined && <p>{t('Buka rencana dari editor ruang untuk menyertakan estimasi furnitur.', 'Open the plan from the room editor to include the furnishing estimate.')}</p>}
+    <p>{t(
+      `Terapkan kebutuhan bulanan ke anggaran dan perkiraan biaya setelah pindah. Tagihan sewa pada simulasi pembayaran sebesar ${money(demoRent)}.`,
+      `Apply the monthly essentials to the budget and expected costs after moving. The rent bill in the payment simulation is ${money(demoRent)}.`,
+    )}</p>
+    <button type="button" className={styles.secondary} disabled={!valid} onClick={() => onApply(recurring)}>{t('Gunakan estimasi hunian', 'Use housing estimate')}</button>
+    {valid && appliedExpenses === recurring && <p role="status">{t('Estimasi diterapkan ke rancangan anggaran.', 'Estimate applied to the budget draft.')}</p>}
+  </section>
 }
 
 function MultiGoalPreview({ language, feasible, contribution }: { language: Locale; feasible: number; contribution: number }) {
@@ -623,6 +673,7 @@ function History({ data, language, busy, onAdjust }: BaseProps & {
 }) {
   const t = (id: string, en: string) => language === 'id' ? id : en
   const [selected, setSelected] = useState<string | null>(null)
+  const receiptDate = new Intl.DateTimeFormat(language === 'id' ? 'id-ID' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })
   return <div className={styles.panel}>
     <h2>{t('Aktivitas dan kuitansi', 'Activity and receipts')}</h2>
     {data.events.length === 0 && <p>{t('Kuitansi akan muncul setelah tindakan simulasi pertama.', 'Receipts appear after your first simulated action.')}</p>}
@@ -630,7 +681,7 @@ function History({ data, language, busy, onAdjust }: BaseProps & {
       const bill = bills.find(({ id }) => id === event.billId)
       const Icon = event.status === 'pending' ? Clock3 : event.kind === 'fund' ? ArrowDownLeft : event.kind === 'save' ? Target : ArrowUpRight
       const label = bill ? t(bill.idLabel, bill.enLabel) : t(...eventNames[event.kind])
-      const datetime = new Intl.DateTimeFormat(language === 'id' ? 'id-ID' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(event.createdAt))
+      const datetime = receiptDate.format(new Date(event.createdAt))
       return <div key={event.id} className={styles.receipt}>
         <button type="button" className={styles.row} aria-expanded={selected === event.id} onClick={() => setSelected(selected === event.id ? null : event.id)}>
           <div className={styles.rowIcon}><Icon size={19} aria-hidden="true" /></div>
@@ -641,6 +692,9 @@ function History({ data, language, busy, onAdjust }: BaseProps & {
         </button>
         {selected === event.id && <div className={styles.receiptDetail}>
           <p>{t('Kuitansi demo', 'Demo receipt')} <code>{event.id.slice(0, 12)}</code></p>
+          {event.source && <p>{t(...sourceNames[event.source])}</p>}
+          {event.settledAt && event.settledAt !== event.createdAt && <p>{t('Berhasil pada', 'Settled at')} {receiptDate.format(new Date(event.settledAt))}</p>}
+          {event.reversedAt && <p>{t('Dikoreksi pada', 'Reversed at')} {receiptDate.format(new Date(event.reversedAt))}</p>}
           {event.status === 'pending' && <div className={styles.actions}>
             <button type="button" className={styles.secondary} disabled={busy} onClick={() => onAdjust(event, 'settled')}>{t('Simulasikan berhasil', 'Simulate settlement')}</button>
             <button type="button" className={styles.secondary} disabled={busy} onClick={() => onAdjust(event, 'failed')}>{t('Simulasikan gagal', 'Simulate failure')}</button>

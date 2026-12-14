@@ -53,6 +53,7 @@ export const personas = {
 } as const
 
 export const demoRent = 1_200_000
+export const maxFinanceAmount = 100_000_000_000
 
 export const bills = [
   { id: 'rent', idLabel: 'Sewa kamar', enLabel: 'Room rent', idDetail: 'Kebutuhan bulanan', enDetail: 'Monthly essential', amount: demoRent, mandatory: true },
@@ -177,7 +178,7 @@ export type FinanceOperation = Operation extends infer Item ? Item extends Opera
 
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{8,72}$/.test(value)
 function integer(value: unknown, min = 0): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= 100_000_000_000
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= maxFinanceAmount
 }
 function isOutcome(value: unknown): value is Outcome {
   return value === 'settled' || value === 'pending' || value === 'failed'
