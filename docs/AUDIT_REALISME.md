@@ -25,6 +25,7 @@ Dalam contoh Apartemen Nusa dengan furnitur bawaan Studio Kreator, biaya bulanan
 ## Verifikasi lokal
 
 - Build produksi, pemeriksaan tipe, ESLint dan 21 pengujian Vitest lulus.
-- 17 pengujian Playwright lulus di Chrome pada build produksi. Kasus editor mencakup titik pegang karpet dan tanaman, rotasi saat sofa dipegang, penolakan posisi terhalang, serta penyimpanan setelah muat ulang. Ruang bersama juga diuji saat server menolak penyimpanan, anggota lain mengubah objek sebelum undo, atau tab lain membuka ruang yang berbeda.
+- 19 pengujian Playwright lulus di Chrome pada build produksi. Kasus editor mencakup titik pegang furnitur, rotasi saat sofa dipegang, penolakan posisi terhalang, penyimpanan setelah muat ulang, dan gambar drag katalog dengan alfa 0. Transisi dari kota ke kamar diuji dengan animasi aktif dan preferensi gerak terbatas.
+- Ruang bersama juga diuji saat server menolak penyimpanan, anggota lain mengubah objek sebelum undo, atau tab lain membuka ruang yang berbeda.
 - Perjalanan Studio Kreator, bank dan ruang asal diuji saat persona tab lain berbeda, saat kedua tab memakai desain berbeda, dan setelah reload. Dalam skenario Raka, setoran tertunda menjaga progres di 0%. Setelah berhasil, Studio Kreator menampilkan 5% saat dibuka kembali.
 - Studio Kreator diperiksa pada lebar 1440 dan 390 piksel di Chrome, termasuk seret dengan mouse dan sentuhan emulasi. Hosting publik dan perangkat fisik belum diuji untuk versi ini.

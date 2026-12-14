@@ -13,6 +13,7 @@ import { templates, type RoomTemplate } from "@/game/world";
 import { FinanceNextStep, QuestJournal } from "./quest-journal";
 import { RoomExperience } from "./room";
 import { parseRoomBankHandoff, roomBankStorage, type RoomBankHandoff, type RoomBankSource, type RoomJourney } from "./room-bank";
+import { transitionToRoom } from "./room-transition";
 
 const Game = dynamic(() => import("@/game/game-experience"), { ssr: false });
 const Finance = dynamic(() => import("@/features/finance/finance-experience"), { ssr: false });
@@ -130,6 +131,10 @@ export function Site({ path, checkpoint = false, roomJourney }: { path: string[]
   }, [persona, area, view, financeKey, loadingHandoff]);
 
   const enterRoom = useCallback(() => router.push("/lab/build/home"), [router]);
+  const enterRoomFromTown = useCallback(() => transitionToRoom(enterRoom), [enterRoom]);
+  useEffect(() => {
+    if (area === "lab" && (!view || view === "explore")) router.prefetch("/lab/build/home");
+  }, [area, router, view]);
   const openBank = useCallback(() => router.push("/app/blend"), [router]);
   const openBankFromRoom = useCallback((source: RoomBankSource, roomPersona: Persona, estimate?: number) => {
     const draft: RoomBankHandoff = { ...source, persona: roomPersona, estimate };
@@ -200,7 +205,7 @@ export function Site({ path, checkpoint = false, roomJourney }: { path: string[]
           <Link className="button secondary" href="/lab/quests"><BookOpen size={16} /> {t(["Jurnal quest", "Quest journal"])}</Link>
         </PageHeading>
         {guides && <div className="guide"><Compass size={18} /><span>{campaign && <Link href={"/discover/" + campaignId}>{t(campus?.label ?? campaign.label)}. </Link>}{t(campus?.text ?? ["Temui pemandu, bandingkan hunian, lalu masuk ke kamar.", "Meet the guide, compare homes, then enter the room."])}</span><button onClick={() => savePreference("mylab-guided", "0")} aria-label={t(["Tutup panduan", "Dismiss guide"])}><X size={16} /></button></div>}
-        <Game mode="city" language={language} storageKey={persona + "-" + roomReset} onEnterRoom={enterRoom} onOpenBank={openBank} onOpenPayments={openPayments} progress={progress * 100} onSaveScenario={(id) => savePreference("mylab-scenario-" + persona, id)} />
+        <Game mode="city" language={language} storageKey={persona + "-" + roomReset} onEnterRoom={enterRoomFromTown} onOpenBank={openBank} onOpenPayments={openPayments} progress={progress * 100} onSaveScenario={(id) => savePreference("mylab-scenario-" + persona, id)} />
       </>}
       {area === "app" && view === "continuity" && <Journey language={language} persona={persona} finance={finance} financialStatus={financialStatus} refresh={() => refreshFinance((value) => value + 1)} continuity />}
       {area === "app" && view === "privacy" && <>

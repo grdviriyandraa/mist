@@ -161,107 +161,315 @@ function box(ctx: Ink, mode: ViewMode, x: number, y: number, w: number, d: numbe
   polygon(ctx, [a, b, c, e], tone(color, 11), "rgba(44,58,66,.06)");
 }
 
+const city = (x: number, y: number, z = 0) => project("city", x, y, z);
+
+function streetPaint(ctx: Ink) {
+  for (const edge of [6.07, 7.93]) {
+    for (const [start, end] of [[0, 6.75], [9.24, cityDepth]]) {
+      segment(ctx, city(edge, start, 1), city(edge, end, 1), "#e4d7bca8", .85);
+    }
+  }
+  for (const edge of [7.07, 8.93]) {
+    for (const [start, end] of [[0, 5.76], [8.24, cityWidth]]) {
+      segment(ctx, city(start, edge, 1), city(end, edge, 1), "#e4d7bca8", .85);
+    }
+  }
+  for (let stripe = 0; stripe < 7; stripe++) {
+    const offset = stripe * .26;
+    top(ctx, "city", 6.10 + offset, 6.60, .145, .48, 1, "#fbefd8");
+    top(ctx, "city", 8.0, 7.11 + offset, .48, .145, 1, "#fbefd8");
+    top(ctx, "city", 5.54, 7.11 + offset, .36, .145, 1, "#f5e7ce");
+  }
+  for (let curb = 0; curb < 16; curb++) {
+    const x = 9.12 + curb * .39;
+    top(ctx, "city", x, 8.94, .393, .10, 1, curb % 2 ? "#4d4d48" : "#f2e6cf");
+  }
+}
+
+function streetPlanting(ctx: Ink) {
+  for (const [x, y, length] of [[8.95, 9.45, 2.65], [11.52, 9.45, 2.1], [14.0, 9.45, 1.48], [9.08, 15.98, 2.4]]) {
+    box(ctx, "city", x, y, length, .26, 3.6, "#b2a382");
+    top(ctx, "city", x + .03, y + .024, length - .06, .212, 4.1, "#68573e");
+    for (let n = 0; n < Math.floor(length * 10); n++) {
+      const p = city(x + .09 + n * .096, y + .132 + (n % 3 - 1) * .045, 6.6 + n % 4);
+      ellipse(ctx, p.x, p.y, 3.5, 2.2 + n % 2, n % 3 === 1 ? "#789044" : "#52723f");
+      if (n % 4 === 0) ellipse(ctx, p.x - 1, p.y - 2, 1.55, 1.15, n % 5 ? "#ecba55" : "#de8b83");
+    }
+  }
+}
+
 function cityLand(ctx: Ink) {
-  box(ctx, "city", 0, 0, cityWidth, cityDepth, 18, "#8aa89a", -18);
+  const outer = [city(0, 0), city(cityWidth, 0), city(cityWidth, cityDepth), city(0, cityDepth)];
+  const shadow = ctx.createRadialGradient(560, 472, 35, 560, 472, 424);
+  shadow.addColorStop(0, "#59452c5c");
+  shadow.addColorStop(1, "#59452c00");
+  ellipse(ctx, 560, 470, 513, 164, shadow);
+  box(ctx, "city", 0, 0, cityWidth, cityDepth, 14, "#a49677", -16);
   for (let x = 0; x < cityWidth; x++) {
     for (let y = 0; y < cityDepth; y++) {
       const road = x === 6 || x === 7 || y === 7 || y === 8;
       const sidewalk = x === 5 || x === 8 || y === 6 || y === 9;
       const park = x > 8 && y > 12 && (x < 14 || y < 15);
       const rail = y < 3 && x < 2;
-      const colors = park ? ["#a8c293", "#aac597", "#a3be91"] : ["#d9d2bd", "#ded7c1", "#d4cdba"];
-      const ground = rail ? "#a5a8a0" : road ? "#7c909b" : sidewalk ? "#e7dcc7" : colors[(x + 7 * y) % 3];
-      top(ctx, "city", x, y, 1.01, 1.01, 0, ground, road ? undefined : "rgba(89,92,78,.07)");
+      const palette = rail ? ["#9e9787", "#a49c8a", "#aaa095"]
+        : road ? ["#777573", "#797872", "#787571"]
+          : sidewalk ? ["#d4b8a0", "#d8c1aa", "#e0c8ad"]
+            : park ? ["#9da357", "#a8ad65", "#a3aa5e"]
+              : ["#cabb94", "#d2c4a1", "#cec09c"];
+      const ground = palette[(x * 7 + 17 * y) % palette.length];
+      top(ctx, "city", x, y, 1.016, 1.016, 0, ground);
+      if (sidewalk && !road && !rail) {
+        for (const seam of [.29, .66]) {
+          segment(ctx, city(x + seam, y, .12), city(x + seam, y + 1, .12), "#80694c45", .64);
+          segment(ctx, city(x, y + seam, .12), city(x + 1, y + seam, .12), "#fff1cf3b", .66);
+        }
+      }
+      for (let speck = 1; speck <= 7; speck++) {
+        const at = city(x + ((x * 13 + y * 17 + speck * 19) % 79) / 80,
+          y + ((x * 23 + y * 67 + speck * 43) % 89) / 90, .10);
+        ellipse(ctx, at.x, at.y, speck % 2 ? .75 : 1.3, .48, speck % 2 ? "#fff6d332" : "#493e282e");
+      }
       if ((x < 6 || x > 7) && y === 8 && x % 2 === 0) {
-        segment(ctx, project("city", x + .22, 8, 1), project("city", x + .74, 8, 1), "#e5c891", 1.5);
+        segment(ctx, city(x + .22, 8, 1), city(x + .74, 8, 1), "#eed3a4", 1.55);
       }
       if (x === 7 && (y < 7 || y > 8) && y % 2 === 0) {
-        segment(ctx, project("city", 7, y + .22, 1), project("city", 7, y + .74, 1), "#e5c891", 1.5);
+        segment(ctx, city(7, y + .22, 1), city(7, y + .74, 1), "#eed3a4", 1.55);
       }
       if (rail) {
-        for (const offset of [.18, .78]) {
-          segment(ctx, project("city", x + offset, y, 1), project("city", x + offset, y + 1, 1), "#627481", 2);
+        for (const offset of [.19, .42, .69, .94]) {
+          segment(ctx, city(x + .12, y + offset, .2), city(x + .86, y + offset, .2), "#6a5e52", 1.9);
+        }
+        for (const offset of [.22, .75]) {
+          segment(ctx, city(x + offset, y, 1), city(x + offset, y + 1, 1), "#514f46", 2.9);
+          segment(ctx, city(x + offset + .012, y, 1), city(x + offset + .012, y + 1, 1), "#d3c3a7", .7);
         }
       }
     }
   }
-  for (let i = 0; i < 6; i++) {
-    top(ctx, "city", 5.8 + i * .35, 6.7, .19, .42, 1, "#f8ede0");
-    top(ctx, "city", 8.08, 7 + i * .35, .42, .19, 1, "#f8ede0");
-  }
-  for (let i = 0; i < 6; i++) {
-    for (let j = 0; j < 2; j++) {
-      const p = project("city", 9.5 + i * .35, 13.2 + j * .4);
-      ellipse(ctx, p.x, p.y, 2.3, 1.45, i % 2 ? "#d8bc83" : "#f6ddad");
-    }
-  }
-  box(ctx, "city", 11.4, 15.35, 1.35, .5, 6, "#bb8a63");
-  box(ctx, "city", 11.4, 15.66, 1.35, .16, 12, "#ac7b54");
+  const sunlight = ctx.createLinearGradient(202, 201, 848, 570);
+  sunlight.addColorStop(0, "#fbebbf28");
+  sunlight.addColorStop(1, "#68502b1b");
+  polygon(ctx, outer, sunlight);
+  streetPaint(ctx);
+  streetPlanting(ctx);
+  box(ctx, "city", 11.35, 15.32, 1.36, .54, 3, "#736653");
+  for (const leg of [11.46, 12.47]) box(ctx, "city", leg, 15.41, .075, .35, 5, "#57544b", 2);
+  box(ctx, "city", 11.4, 15.37, 1.32, .44, 2, "#b18159", 7);
+  box(ctx, "city", 11.4, 15.70, 1.32, .10, 8, "#aa7c55", 7);
 }
 
-function building(ctx: Ink, b: (typeof cityBuildings)[number]) {
-  const { x, y, w, d, h, c, type } = b;
-  ctx.save();
-  ctx.globalAlpha = .12;
-  top(ctx, "city", x + .3, y + .32, w + .38, d + .29, 1, "#344b59");
-  ctx.restore();
-  box(ctx, "city", x, y, w, d, h, c);
-  const rows = Math.max(1, Math.floor((h - 15) / 19));
-  const fronts = type === "station" ? 4 : Math.floor(w * 1.7);
-  for (let r = 0; r < rows; r++) {
-    const z = 16 + r * 17;
-    for (let n = 0; n < fronts; n++) {
-      const a = x + (n + .24) * w / fronts, end = a + w / fronts * .53;
-      polygon(ctx, [project("city", a, y + d + .012, z), project("city", end, y + d + .012, z),
-        project("city", end, y + d + .012, z + 10), project("city", a, y + d + .012, z + 10)], "#3b6173", "#c7ddd6");
+type CityBuilding = (typeof cityBuildings)[number];
+type FacadeFace = (along: number, z: number) => Point;
+
+function cityFacade(ctx: Ink, face: FacadeFace, start: number, end: number, lower: number, upper: number, fill: Fill, frame?: string) {
+  polygon(ctx, [face(start, lower), face(end, lower), face(end, upper), face(start, upper)], fill, frame);
+}
+
+function glazedBay(ctx: Ink, face: FacadeFace, start: number, width: number, z: number, height: number, lit: boolean) {
+  cityFacade(ctx, face, start - .035, start + width + .035, z - 1.3, z + height + .9, "#695f54");
+  cityFacade(ctx, face, start, start + width, z, z + height, lit ? "#dfb876" : "#53666d", "#d8cbb2");
+  cityFacade(ctx, face, start + width * .08, start + width * .57, z + height * .56, z + height - 1, lit ? "#fae1af" : "#90a4a5");
+  segment(ctx, face(start + width * .53, z), face(start + width * .53, z + height), "#ddcfb3df", 1);
+  segment(ctx, face(start - .07, z - 1.45), face(start + width + .07, z - 1.45), "#f4dfbe", 1.7);
+}
+
+function tileRoof(ctx: Ink, b: CityBuilding) {
+  const { x, y, w, d, h, type } = b;
+  const dark = type === "station" ? "#536265" : "#965239";
+  const base = type === "station" ? "#788987" : "#c57550";
+  const ridge = y + d / 2;
+  const a = x - .15, end = x + w + .15;
+  const front = y + d + .14, rear = y - .14;
+  const rise = type === "station" ? 26 : 22;
+  for (const [edge, roofColor] of [[rear, tone(base, 21)], [front, base]] as const) {
+    const face = [city(a, ridge, h + rise), city(end, ridge, h + rise), city(end, edge, h), city(a, edge, h)];
+    polygon(ctx, face, roofColor, dark);
+    for (let tile = 1; tile <= Math.floor((w + .1) * 6); tile++) {
+      const along = a + tile / 6;
+      segment(ctx, city(along, ridge, h + rise), city(along, edge, h), tile % 3 ? "#573a2a55" : "#ffce9888", .87);
     }
-    const sides = Math.floor(d * 1.55);
-    for (let n = 0; n < sides; n++) {
-      const a = y + (n + .24) * d / sides, end = a + d / sides * .53;
-      polygon(ctx, [project("city", x + w + .012, a, z), project("city", x + w + .012, end, z),
-        project("city", x + w + .012, end, z + 10), project("city", x + w + .012, a, z + 10)], "#3b6173", "#c7ddd6");
+    for (let course = 1; course <= Math.ceil(d * 3); course++) {
+      const fraction = course / (Math.ceil(d * 3) + 1);
+      const across = ridge + (edge - ridge) * fraction;
+      segment(ctx, city(a, across, h + rise * (1 - fraction)), city(end, across, h + rise * (1 - fraction)), "#553b2e40", .68);
+    }
+  }
+  polygon(ctx, [city(end, rear, h), city(end, ridge, h + rise), city(end, front, h)], tone(dark, 10));
+  segment(ctx, city(a, ridge, h + rise), city(end, ridge, h + rise), tone(base, 30), 2.1);
+}
+
+function stationFront(ctx: Ink, b: CityBuilding) {
+  const { x, y, w, d } = b;
+  const edge = y + d;
+  const front: FacadeFace = (u, z) => city(u, edge + .025, z);
+  box(ctx, "city", x + .52, edge - .03, w - 1.04, .39, 2.7, "#b59e81");
+  box(ctx, "city", x + .87, edge - .02, w - 1.74, .21, 3, "#d8bc99", 2.6);
+  for (const offset of [.77, w - .77]) box(ctx, "city", x + offset, edge + .21, .11, .11, 25, "#7a756c", 2.7);
+  cityFacade(ctx, front, x + 1.25, x + w - 1.25, 3, 26, "#364c50", "#d9c6ab");
+  for (const offset of [1.47, 2.18]) segment(ctx, front(x + offset, 4), front(x + offset, 25), "#c5b8a0", 1.4);
+  box(ctx, "city", x + .28, edge - .01, w - .56, .54, 4.5, "#2f596a", 26);
+  const signWidth = w - .84;
+  cityFacade(ctx, front, x + .42, x + .42 + signWidth, 34, 44, "#35596a", "#e1c7a2");
+  const mark = front(x + w / 2, 39);
+  ctx.save();
+  ctx.transform(1, .5, 0, 1, mark.x, mark.y);
+  label(ctx, "STASIUN CAKRAWALA", 0, 0, "#fff0d1", 6.1);
+  ctx.restore();
+  for (const offset of [.18, w - .33]) {
+    box(ctx, "city", x + offset, edge + .08, .15, .14, 6, "#ad7456");
+    const plant = city(x + offset + .07, edge + .15, 8.1);
+    ellipse(ctx, plant.x, plant.y, 4.8, 5.6, "#647547");
+    ellipse(ctx, plant.x - 2.3, plant.y - 1.8, 3.2, 4.4, "#9bad5b");
+  }
+}
+
+function shopFront(ctx: Ink, b: CityBuilding) {
+  const { x, y, d, w } = b;
+  const edge = y + d;
+  const front: FacadeFace = (u, z) => city(u, edge + .035, z);
+  cityFacade(ctx, front, x + .14, x + w - .14, 2, 23, "#805c40", "#e2bc8c");
+  for (const shift of [.22, w * .52]) {
+    glazedBay(ctx, front, x + shift, w * .35, 5, 15, true);
+  }
+  const awning = ["#9d473b", "#3b6983", "#ad793f"][Math.round(x) % 3];
+  for (let stripe = 0; stripe < 12; stripe++) {
+    const start = x + stripe * w / 12, end = x + (stripe + 1) * w / 12;
+    polygon(ctx, [city(start, edge, 26), city(end, edge, 26), city(end, edge + .31, 20), city(start, edge + .31, 20)],
+      stripe % 2 ? "#fff0d3" : awning);
+    cityFacade(ctx, (u, z) => city(u, edge + .31, z), start, end, 18, 20, stripe % 2 ? "#d4b998" : tone(awning, -18));
+  }
+}
+
+function building(ctx: Ink, b: CityBuilding) {
+  const { x, y, w, d, h, c, type } = b;
+  const plaster = type === "station" ? "#cbb69b" : type === "office" ? tone(c, 6) : tone(c, 12);
+  const front: FacadeFace = (u, z) => city(u, y + d + .015, z);
+  const side: FacadeFace = (u, z) => city(x + w + .015, u, z);
+  top(ctx, "city", x + .22, y + .27, w + .51, d + .39, .2, "#42382c42");
+  box(ctx, "city", x, y, w, d, h, plaster);
+  for (const [face, start, size] of [[front, x, w], [side, y, d]] as const) {
+    const exposed = [face(start, 0), face(start + size, 0), face(start + size, h), face(start, h)];
+    const light = ctx.createLinearGradient(exposed[3].x, exposed[3].y, exposed[1].x, exposed[1].y);
+    light.addColorStop(0, face === front ? "#fff4cf62" : "#fff1d51d");
+    light.addColorStop(1, "#49362a3a");
+    polygon(ctx, exposed, light);
+    cityFacade(ctx, face, start, start + size, 2, 6, "#938471");
+    for (let floor = 20; floor < h - 5; floor += 17) {
+      const bays = Math.round(size * 1.55);
+      const spacing = size / bays;
+      for (let slot = 0; slot < bays; slot++) {
+        const lit = type !== "office" && (slot + Math.round(floor) + Math.round(x)) % 5 === 0;
+        glazedBay(ctx, face, start + (slot + .22) * spacing, spacing * .53, floor, 9.8, lit);
+      }
+      if (type === "apartment") {
+        const balcony = face(start + size * .51, floor - 3.5);
+        segment(ctx, face(start + .06, floor - 4), face(start + size - .06, floor - 4), "#62574c", 2.7);
+        if (face === front) ellipse(ctx, balcony.x, balcony.y - 1.2, 8, 3.4, "#6d824f");
+      }
     }
   }
   if (type === "office" || type === "apartment") {
-    box(ctx, "city", x + .22, y + .23, w - .44, d - .46, 8, c, h);
-    box(ctx, "city", x + .45, y + .49, .8, .78, 10, "#8d9da2", h + 8);
-    for (let i = 0; i < 3; i++) {
-      top(ctx, "city", x + 1.3 + .16 * i, y + .53, .1, .73, h + 8.5, "#6d8d9e");
+    box(ctx, "city", x + .012, y + .012, w - .023, d - .023, 3, "#d9c8ad", h);
+    box(ctx, "city", x + .20, y + .23, w - .42, d - .46, 2.5, "#9f9584", h + 3);
+    box(ctx, "city", x + .38, y + .44, .8, .72, 9, "#9d9e92", h + 5.5);
+    for (let grill = 0; grill < 4; grill++) {
+      const vent = x + .5 + grill * .12;
+      segment(ctx, city(vent, y + .56, h + 15), city(vent, y + .99, h + 15), "#5d665e", .85);
     }
-  } else {
-    const roof = type === "shop" ? tone(c, -23) : type === "station" ? "#337b9c" : "#bb795a";
-    polygon(ctx, [project("city", x - .16, y + d + .16, h), project("city", x + w + .16, y + d + .16, h),
-      project("city", x + w + .16, y + d / 2, h + 25), project("city", x - .16, y + d / 2, h + 25)], roof);
-    polygon(ctx, [project("city", x - .16, y + d / 2, h + 25), project("city", x + w + .16, y + d / 2, h + 25),
-      project("city", x + w + .16, y - .16, h), project("city", x - .16, y - .16, h)], tone(type === "station" ? "#4c95b1" : "#c58764", 13));
-    polygon(ctx, [project("city", x + w + .16, y - .16, h), project("city", x + w + .16, y + d / 2, h + 25),
-      project("city", x + w + .16, y + d + .16, h)], tone(type === "station" ? "#4c95b1" : "#ba7b5f", -25));
-  }
-  const door = x + w / 2;
-  polygon(ctx, [project("city", door - .2, y + d + .02), project("city", door + .2, y + d + .02),
-    project("city", door + .2, y + d + .02, 28), project("city", door - .2, y + d + .02, 28)], "#2f4959");
-  if (type === "shop" || type === "station") {
-    for (let i = 0; i < 10; i++) {
-      const start = x + i * w / 10;
-      const awning = type === "station" ? "#218280" : i % 2 ? "#f7ecd7" : "#b85e48";
-      polygon(ctx, [project("city", start, y + d, 29), project("city", start + w / 10, y + d, 29),
-        project("city", start + w / 10, y + d + .36, 24), project("city", start, y + d + .36, 24)], awning);
+    if (type === "apartment") {
+      const tank = city(x + w - .62, y + .58, h + 10);
+      ellipse(ctx, tank.x, tank.y + 4.5, 8.6, 4.1, "#2b4656");
+      ctx.fillStyle = "#31546b";
+      ctx.fillRect(tank.x - 8.6, tank.y - 6, 17.2, 10);
+      ellipse(ctx, tank.x, tank.y - 6, 8.6, 4, "#598097");
     }
+  } else tileRoof(ctx, b);
+
+  if (type === "station") stationFront(ctx, b);
+  else if (type === "shop") shopFront(ctx, b);
+  else {
+    const door = x + w / 2;
+    cityFacade(ctx, front, door - .28, door + .28, 2, 20, "#594536", "#e2c4a4");
+    cityFacade(ctx, front, door - .19, door + .19, 13, 18, "#887e65");
+    segment(ctx, front(door + .12, 8), front(door + .18, 8), "#ddbe89", 1);
   }
 }
 
 function tree(ctx: Ink, tile: Tile) {
-  const p = project("city", tile.x + .5, tile.y + .5);
-  const v = (tile.x + tile.y * 5) % 4;
-  ellipse(ctx, p.x + 14, p.y, 20, 8, "rgba(35,88,62,.12)");
-  segment(ctx, { x: p.x, y: p.y + 2 }, { x: p.x - 1, y: p.y - 30 }, "#8a7056", 5);
-  ellipse(ctx, p.x, p.y - 33, 17 + v, 22, "#649471");
-  ellipse(ctx, p.x - 8, p.y - 38, 13 + v, 17, "#83ae82");
-  ellipse(ctx, p.x - 4, p.y - 45, 11 + v, 13, "#95b98d");
-  if (v === 1) {
-    ellipse(ctx, p.x - 9, p.y - 39, 2.5, 2.5, "#e9b183");
-    ellipse(ctx, p.x + 2, p.y - 46, 2.5, 2.5, "#e9b183");
+  const p = city(tile.x + .5, tile.y + .5);
+  const seed = tile.x * 13 + tile.y * 7;
+  const shadow = ctx.createRadialGradient(p.x + 5, p.y, 2, p.x + 8, p.y, 27);
+  shadow.addColorStop(0, "#42392b62");
+  shadow.addColorStop(1, "#42392b00");
+  ellipse(ctx, p.x + 8, p.y + 1, 29, 11.3, shadow);
+  const trunk = { x: p.x - 3, y: p.y - 25 };
+  segment(ctx, { x: p.x, y: p.y + 1 }, trunk, "#63513c", 4.6);
+  segment(ctx, { x: p.x - 1.7, y: p.y + .5 }, { x: trunk.x - .8, y: trunk.y }, "#a08561", 1.2);
+  for (const spread of [-16, 5, 14]) {
+    segment(ctx, trunk, { x: p.x + spread, y: p.y - 33 - Math.abs(spread) / 2 }, "#6f5d42", 2.6);
   }
+  const foliage = [[-10, -31, 15, 11], [13, -35, 15, 11.4], [1, -41, 20, 17], [-12, -45, 13, 11.5], [10, -48, 10, 11]];
+  for (let index = 0; index < foliage.length; index++) {
+    const [x, y, w, h] = foliage[index];
+    const base = seed % 4 === 0 ? "#73893e" : "#5b7842";
+    const leaf = ctx.createRadialGradient(p.x + x - w / 4, p.y + y - h / 3, 1, p.x + x, p.y + y, Math.max(w, h));
+    leaf.addColorStop(0, tone(base, 43 + index * 3));
+    leaf.addColorStop(.65, tone(base, 1 + index * 5));
+    leaf.addColorStop(1, tone(base, -12));
+    ellipse(ctx, p.x + x, p.y + y, w, h, leaf);
+    for (let speck = 0; speck < 18; speck++) {
+      const angle = (seed + speck * 149 + index * 8) * Math.PI / 91;
+      const radius = .15 + ((seed + speck * 17) % 78) / 100;
+      const dx = x + Math.cos(angle) * w * radius;
+      const dy = y + Math.sin(angle) * h * radius;
+      const bloom = seed % 7 === 0 && speck % 8 === 0;
+      ellipse(ctx, p.x + dx, p.y + dy, 1.3 + speck % 4 * .55, .9 + speck % 2,
+        bloom ? "#edba68" : speck % 3 ? "#d4d58273" : "#365f328b");
+    }
+  }
+}
+
+const lights = [{ x: 5.2, y: 6.64 }, { x: 8.76, y: 6.72 }, { x: 9.04, y: 9.39 }, { x: 13.38, y: 9.41 },
+  { x: 16.29, y: 9.43 }, { x: 11.13, y: 13.71 }];
+
+function streetLight(ctx: Ink, tile: Tile) {
+  const base = city(tile.x, tile.y);
+  ellipse(ctx, base.x + 2.5, base.y + .8, 6.2, 2.4, "#4a3b2e3b");
+  segment(ctx, base, { x: base.x, y: base.y - 29 }, "#595346", 1.8);
+  segment(ctx, { x: base.x, y: base.y - 29 }, { x: base.x - 5, y: base.y - 28 }, "#5d5343", 1.25);
+  ellipse(ctx, base.x - 5.9, base.y - 28.25, 3.15, 1.5, "#fbebbf");
+}
+
+const citySprites = new Map<string, { canvas: HTMLCanvasElement; x: number; y: number }>();
+
+function citySprite(ctx: Ink, key: string, bounds: Point[], paint: (ink: Ink) => void) {
+  let sprite = citySprites.get(key);
+  if (!sprite) {
+    const x = Math.floor(Math.min(...bounds.map((corner) => corner.x))) - 2;
+    const y = Math.floor(Math.min(...bounds.map((corner) => corner.y))) - 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(Math.max(...bounds.map((corner) => corner.x))) - x + 2;
+    canvas.height = Math.ceil(Math.max(...bounds.map((corner) => corner.y))) - y + 2;
+    const ink = canvas.getContext("2d");
+    if (!ink) return;
+    ink.translate(-x, -y);
+    paint(ink);
+    sprite = { canvas, x, y };
+    citySprites.set(key, sprite);
+  }
+  ctx.drawImage(sprite.canvas, sprite.x, sprite.y);
+}
+
+function paintCityBuilding(ctx: Ink, b: CityBuilding) {
+  const { x, y, w, d, h } = b;
+  citySprite(ctx, `building:${x},${y}`, [city(x - .34, y + d + .76), city(x + w + .83, y - .34),
+    city(x - .52, y - .52, h + 36), city(x + w + .83, y + d + .76, -2)], (ink) => building(ink, b));
+}
+
+function paintCityTree(ctx: Ink, tile: Tile) {
+  const foot = city(tile.x + .5, tile.y + .5);
+  citySprite(ctx, `tree:${tile.x},${tile.y}`, [{ x: foot.x - 31, y: foot.y - 68 },
+    { x: foot.x + 39, y: foot.y + 14 }], (ink) => tree(ink, tile));
 }
 
 function pin(ctx: Ink, place: (typeof landmarks)[number]) {
@@ -918,8 +1126,9 @@ export function drawScene(ctx: Ink, frame: Frame) {
   };
   drawGround(ctx, mode, frame.template, frame.windowView);
   if (mode === "city") {
-    for (const b of cityBuildings) depth.push({ z: b.x + b.y + b.w + b.d - .05, draw: () => building(ctx, b) });
-    for (const t of trees) depth.push({ z: t.x + t.y + 1, draw: () => tree(ctx, t) });
+    for (const b of cityBuildings) depth.push({ z: b.x + b.y + b.w + b.d - .05, draw: () => paintCityBuilding(ctx, b) });
+    for (const t of trees) depth.push({ z: t.x + t.y + 1, draw: () => paintCityTree(ctx, t) });
+    for (const light of lights) depth.push({ z: light.x + light.y, draw: () => streetLight(ctx, light) });
   } else {
     roomProgress(ctx, frame.progress);
     for (const item of items) {

@@ -150,6 +150,29 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   .page-heading .button { margin-bottom: 2px; }
 }
 
+.lab-travel-native #main { view-transition-name: lab-scene; }
+.lab-travel-native::view-transition-old(root),
+.lab-travel-native::view-transition-new(root) { animation: none; }
+.lab-travel-native::view-transition-group(lab-scene) { animation-duration: 340ms; }
+.lab-travel-native::view-transition-old(lab-scene) {
+  animation: lab-town-departure 340ms ease-in both;
+  transform-origin: 54% 32%;
+}
+.lab-travel-native::view-transition-new(lab-scene),
+.lab-travel-fallback [data-mode="room"] {
+  animation: lab-room-arrival 340ms cubic-bezier(.2, .75, .3, 1) both;
+  transform-origin: 54% 32%;
+}
+
+@keyframes lab-town-departure {
+  to { opacity: 0; transform: translateY(-8px) scale(1.08); }
+}
+
+@keyframes lab-room-arrival {
+  from { opacity: 0; transform: translateY(12px) scale(.975); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }

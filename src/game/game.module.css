@@ -484,6 +484,14 @@
   object-fit: contain;
 }
 
+.nativeDragImage {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
 .inspector {
   display: grid;
   gap: 8px;

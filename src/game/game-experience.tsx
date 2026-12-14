@@ -41,6 +41,7 @@ type CatalogPiece = Pick<RoomItem, "kind" | "rotation">;
 type Drag = { pointerId: number; point: Tile; item?: RoomItem; pan: boolean; shifted?: boolean; rotation?: Rotation };
 type Preview = { item: RoomItem; valid: boolean; offset?: Tile; sourceId?: string };
 const furnitureKinds = Object.keys(furniture) as FurnitureKind[];
+const transparentDragPixel = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 const noPlayers: GamePresence[] = [];
 const keyboardDirection: Record<string, Tile> = {
@@ -118,6 +119,7 @@ function Experience({
 }: Props) {
   const t = (id: string, en: string) => language === "id" ? id : en;
   const canvas = useRef<HTMLCanvasElement>(null);
+  const nativeDragImage = useRef<HTMLImageElement>(null);
   const framePlayer = useRef<Tile | undefined>(undefined);
   const speakerHeading = useRef<HTMLHeadingElement>(null);
   const replyHeading = useRef<HTMLHeadingElement>(null);
@@ -703,6 +705,8 @@ function Experience({
         </aside>
       ) : (
         <aside className={styles.panel}>
+          <Image ref={nativeDragImage} className={styles.nativeDragImage} src={transparentDragPixel}
+            width={1} height={1} alt="" aria-hidden="true" draggable={false} loading="eager" unoptimized />
           <div className={styles.editorTitle}>
             <h2>{t("Rencana ruang", "Room plan")}</h2>
             <span className={styles.saveStatus} data-state={editorState ?? (saving ? "saving" : "ready")} role="status">{saveLabel}</span>
@@ -718,9 +722,14 @@ function Experience({
             {furnitureKinds.map((kind) => (
               <button type="button" key={kind} aria-pressed={kind === catalog?.kind} draggable={!editorBlocked}
                 onDragStart={(e) => {
+                  const image = nativeDragImage.current;
+                  if (!image?.naturalWidth) {
+                    e.preventDefault();
+                    return;
+                  }
                   draggedPiece.current = catalog?.kind === kind ? catalog : { kind, rotation: 0 };
-                  const thumbnail = e.currentTarget.querySelector("img");
-                  if (thumbnail) e.dataTransfer.setDragImage(thumbnail, thumbnail.width / 2, thumbnail.height - 5);
+                  // The room canvas paints the furniture at the active tile.
+                  e.dataTransfer.setDragImage(image, 0, 0);
                   e.dataTransfer.setData("text/plain", kind);
                   e.dataTransfer.effectAllowed = "copy";
                 }}

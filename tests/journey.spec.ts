@@ -1,5 +1,30 @@
 import { expect, test } from "@playwright/test";
 
+test("entering the room animates from the town and respects reduced motion", async ({ page }) => {
+  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await page.goto("/lab/explore", { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      const observer = new MutationObserver(() => {
+        if (!root.matches(".lab-travel-native, .lab-travel-fallback")) return;
+        root.dataset.roomTransitionSeen = "yes";
+        observer.disconnect();
+      });
+      observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    });
+    await page.getByRole("button", { name: /Masuk ke kamar/ }).click();
+    await expect(page).toHaveURL(/\/lab\/build\/home$/);
+    await expect(page.getByRole("region", { name: "Pembangun kamar" }).locator("canvas")).toBeVisible();
+    if (reducedMotion === "reduce") {
+      await expect(page.locator("html")).not.toHaveAttribute("data-room-transition-seen");
+    } else {
+      await expect(page.locator("html")).toHaveAttribute("data-room-transition-seen", "yes");
+      await expect(page.locator(".lab-travel-native, .lab-travel-fallback")).toHaveCount(0);
+    }
+  }
+});
+
 test("commuter, campus and employer campaigns retain their entry points", async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto("/discover/commuter", { waitUntil: "domcontentloaded" });
