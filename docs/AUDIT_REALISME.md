@@ -16,7 +16,8 @@ Dalam contoh Apartemen Nusa dengan furnitur bawaan Studio Kreator, biaya bulanan
 
 ## Alur Studio Kreator ke bank
 
-- **Atur rencana tabungan** membuka **Rencana** dengan estimasi furnitur. **Kembali ke kamar** membuka templat asal atau ruang Together yang sedang dipakai. Tujuan kembali tersimpan selama tab yang sama terbuka dan tetap tersedia setelah reload.
+- **Atur rencana tabungan** membuka **Rencana** dengan estimasi furnitur dan nama tata letak asal. Tab menyimpan persona, estimasi dan tujuan kembali untuk perjalanan itu, termasuk setelah reload. **Kembali ke kamar** dan **Ruang saya** dari alur bank membuka templat pribadi atau ruang Together asal.
+- Saat ruang Together asal sudah ditutup atau aksesnya dicabut, aplikasi menampilkan pesan bahwa akses berakhir. Penyimpanan ruang aktif pada tab lain tetap tersedia.
 - Katalog, pemilihan dan pratinjau memakai gambar furnitur yang sama. Saat dipegang, benda bergerak mengikuti pointer dan masuk ke petak terdekat ketika dilepas. Tekan **R** untuk memutar benda yang sedang dipegang atau gunakan **Putar sebelum meletakkan** dari katalog. Garis merah mengikuti siluet jika petak terhalang. Penempatan tidak sah tidak masuk riwayat undo.
 - Pemandangan jendela Studio memakai potongan ilustrasi kota yang sama dengan halaman awal. Pantulan kaca, tekstur plester dan bantalan sofa membantu menyatukan tampilan ruang dengan ilustrasi itu.
 - Saat dialog bank dibatalkan dengan Escape, fokus kembali ke tombol pembuka. Setelah persetujuan berpindah ke pendanaan, fokus mengikuti judul layar berikutnya.
@@ -24,6 +25,6 @@ Dalam contoh Apartemen Nusa dengan furnitur bawaan Studio Kreator, biaya bulanan
 ## Verifikasi lokal
 
 - Build produksi, pemeriksaan tipe, ESLint dan 21 pengujian Vitest lulus.
-- 15 pengujian Playwright lulus di Chrome pada build produksi. Kasus editor mencakup titik pegang karpet dan tanaman, rotasi saat sofa dipegang, penolakan posisi yang terhalang, serta penyimpanan setelah muat ulang. Ruang bersama juga diuji ketika server menolak penyimpanan atau anggota lain mengubah objek sebelum undo.
-- Alur finansial memverifikasi biaya bulan pertama, persetujuan biaya bulanan, dan pembaruan progres tujuan dari transaksi simulasi.
+- 17 pengujian Playwright lulus di Chrome pada build produksi. Kasus editor mencakup titik pegang karpet dan tanaman, rotasi saat sofa dipegang, penolakan posisi terhalang, serta penyimpanan setelah muat ulang. Ruang bersama juga diuji saat server menolak penyimpanan, anggota lain mengubah objek sebelum undo, atau tab lain membuka ruang yang berbeda.
+- Perjalanan Studio Kreator, bank dan ruang asal diuji saat persona tab lain berbeda, saat kedua tab memakai desain berbeda, dan setelah reload. Dalam skenario Raka, setoran tertunda menjaga progres di 0%. Setelah berhasil, Studio Kreator menampilkan 5% saat dibuka kembali.
 - Studio Kreator diperiksa pada lebar 1440 dan 390 piksel di Chrome, termasuk seret dengan mouse dan sentuhan emulasi. Hosting publik dan perangkat fisik belum diuji untuk versi ini.

@@ -45,6 +45,50 @@ async function roomState(request: APIRequestContext, roomId: string) {
   return ((await result.json()) as { room: RoomSnapshot }).room;
 }
 
+test("bank returns to the captured shared room even when another tab changes the active room", async ({ page, context }) => {
+  await page.goto("/lab/build/workspace");
+  await page.locator("summary").filter({ hasText: "Together Mode" }).click();
+  const together = page.getByRole("region", { name: "Together Mode" });
+  await together.getByRole("button", { name: "Buat ruang privat" }).click();
+  await expect(together.getByRole("button", { name: "Buat tautan undangan" })).toBeVisible();
+  const original = await page.evaluate(() => localStorage.getItem("mist-together-room"));
+  if (!original) throw new Error("No active studio room was saved");
+  await page.getByRole("button", { name: "Atur rencana tabungan" }).click();
+  await expect(page.getByText("Dari tata letak Studio Kreator", { exact: true })).toBeVisible();
+
+  const alternate = await context.newPage();
+  try {
+    const created = await alternate.request.post("/api/collaboration", {
+      data: { action: "create", name: "Ruang lain", template: "apartment" },
+    });
+    expect(created.ok()).toBeTruthy();
+    const otherRoom = ((await created.json()) as { room: RoomSnapshot }).room.id;
+    expect(otherRoom).not.toBe(original);
+    await alternate.goto("/app/workspace");
+    await alternate.evaluate((id) => localStorage.setItem("mist-together-room", id), otherRoom);
+    await alternate.goto("/lab/build/together");
+    await expect(alternate.getByText("Apartemen Nusa", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Kembali ke kamar" }).click();
+    await expect(page).toHaveURL(/\/lab\/build\/together\?from=bank$/);
+    await expect(page.getByText("Studio Kreator", { exact: true })).toBeVisible();
+    await expect(together.getByText("Raka", { exact: false }).first()).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("Studio Kreator", { exact: true })).toBeVisible();
+    await expect(together.getByText("Raka", { exact: false }).first()).toBeVisible();
+    await expect.poll(() => alternate.evaluate(() => localStorage.getItem("mist-together-room"))).toBe(otherRoom);
+
+    const removed = await alternate.request.post("/api/collaboration", { data: { action: "leave", roomId: original } });
+    expect(removed.ok()).toBeTruthy();
+    await page.reload();
+    await expect(together.getByRole("alert")).toContainText(/Akses ruang ini sudah berakhir/);
+    await expect(page.getByText("Apartemen Nusa", { exact: true })).toHaveCount(0);
+    expect(await alternate.evaluate(() => localStorage.getItem("mist-together-room"))).toBe(otherRoom);
+  } finally {
+    await alternate.close();
+  }
+});
+
 test("two isolated browser sessions share a private design, chat and consented goal", async ({ browser, baseURL }) => {
   test.setTimeout(100_000);
   const ownerContext = await browser.newContext({ baseURL });
@@ -161,11 +205,11 @@ test("two isolated browser sessions share a private design, chat and consented g
     expect((await roomState(partner.request, roomId)).selfId).toBe(firstPartner.selfId);
 
     await partnerEditor.getByRole("button", { name: "Atur rencana tabungan" }).click();
-    await expect(partner).toHaveURL(/\/app\/plan\/utama$/);
+    await expect(partner).toHaveURL(/\/app\/plan\/utama\?from=room$/);
     await partner.getByRole("navigation", { name: "Menu finansial" }).getByRole("button", { name: "Ringkasan" }).click();
     await expect(partner.getByText("Naya • My Lab", { exact: true })).toBeVisible();
     await partner.getByRole("button", { name: "Kembali ke kamar" }).click();
-    await expect(partner).toHaveURL(/\/lab\/build\/together$/);
+    await expect(partner).toHaveURL(/\/lab\/build\/together\?from=bank$/);
     await expect(partnerPanel.getByRole("log").getByText(message)).toBeVisible();
 
     const ownerBank = "/api/finance?persona=raka";

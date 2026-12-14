@@ -9,9 +9,10 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { campaigns, campusSessions, isCampaign, isPersona, personas, playbooks, translate, type CampusSession, type Language, type Persona } from "./content";
 import type { FinanceSnapshot } from "@/features/finance/store";
 import type { LifeMode } from "@/features/journey/quests";
-import type { RoomTemplate } from "@/game/world";
+import { templates, type RoomTemplate } from "@/game/world";
 import { FinanceNextStep, QuestJournal } from "./quest-journal";
 import { RoomExperience } from "./room";
+import { parseRoomBankHandoff, roomBankStorage, type RoomBankHandoff, type RoomBankSource, type RoomJourney } from "./room-bank";
 
 const Game = dynamic(() => import("@/game/game-experience"), { ssr: false });
 const Finance = dynamic(() => import("@/features/finance/finance-experience"), { ssr: false });
@@ -44,23 +45,38 @@ function savePreference(key: string, value: string) {
   window.dispatchEvent(new Event("mylab-preference"));
 }
 
-export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?: boolean }) {
+function readRoomBankStorage() {
+  try { return sessionStorage.getItem(roomBankStorage) ?? ""; }
+  catch { return ""; }
+}
+
+export function Site({ path, checkpoint = false, roomJourney }: { path: string[]; checkpoint?: boolean; roomJourney?: RoomJourney }) {
   const langPref = usePreference("mylab-language", "id");
   const language: Language = langPref === "en" ? "en" : "id";
+  const roomBankRaw = useSyncExternalStore(subscribeToPreferences, readRoomBankStorage, () => null);
+  const handoff = roomJourney && parseRoomBankHandoff(roomBankRaw);
+  const loadingHandoff = Boolean(roomJourney && roomBankRaw === null);
+  const origin = handoff && (handoff.roomId ? "together" : handoff.template);
+  const returnHref = roomJourney === "bank" && origin ? `/lab/build/${origin}?from=bank` : undefined;
   const personaPref = usePreference("mylab-persona", "raka");
-  const persona = isPersona(personaPref) ? personaPref : "raka";
+  const persona = handoff ? handoff.persona : isPersona(personaPref) ? personaPref : "raka";
   const roomReset = usePreference("mylab-room-reset-" + persona, "0");
   const scenarioPref = usePreference("mylab-scenario-" + persona, "");
   const scenario = scenarioPref === "kos" || scenarioPref === "apartment" ? scenarioPref : undefined;
   const furnishingPref = usePreference("mylab-furnishing-" + persona, "");
-  const furnishingEstimate = /^\d+$/.test(furnishingPref) && Number.isSafeInteger(Number(furnishingPref)) ? Number(furnishingPref) : undefined;
+  const legacyEstimate = /^\d+$/.test(furnishingPref) && Number.isSafeInteger(Number(furnishingPref)) ? Number(furnishingPref) : undefined;
+  const furnishingEstimate = handoff ? handoff.estimate : legacyEstimate;
+  const furnishingSource = handoff ? templates[handoff.template][language] : undefined;
   const campaignId = usePreference("mylab-campaign", "");
   const campaign = isCampaign(campaignId) && campaigns[campaignId].persona === persona ? campaigns[campaignId] : undefined;
   const campusSession = usePreference("mylab-campus-session", "");
   const campus = campaignId === "campus" && (campusSession === "housing" || campusSession === "alumni") ? campusSessions[campusSession] : undefined;
   const [area, view, detail] = path;
+  const resume = roomJourney === "room" && detail === origin ? handoff : undefined;
+  const resumeRoomId = resume ? resume.roomId ?? null : undefined;
   const defaultTemplate: RoomTemplate = persona === "dimas" ? "workspace" : scenario === "apartment" ? "apartment" : "kos";
-  const template = view === "build" && (detail === "workspace" || detail === "kos" || detail === "apartment") ? detail : defaultTemplate;
+  const selectedTemplate = view === "build" && (detail === "workspace" || detail === "kos" || detail === "apartment") ? detail : defaultTemplate;
+  const template = resume?.template ?? selectedTemplate;
   const router = useRouter();
   const [progress, setProgress] = useState(0);
   const [financeRead, setFinanceRead] = useState<{ key: string; snapshot?: FinanceSnapshot }>();
@@ -76,7 +92,7 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
     document.documentElement.lang = language;
   }, [language]);
   useEffect(() => {
-    if (area !== "lab" && area !== "demo" && !(area === "app" && view === "continuity")) return;
+    if (loadingHandoff || (area !== "lab" && area !== "demo" && !(area === "app" && view === "continuity"))) return;
     const controller = new AbortController();
     const live = view === "build" || view === "invite" || view === "quests" || view === "continuity";
     let fetching = false;
@@ -111,22 +127,28 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
       document.removeEventListener("visibilitychange", refreshVisible);
       window.removeEventListener("focus", refreshVisible);
     };
-  }, [persona, area, view, financeKey]);
+  }, [persona, area, view, financeKey, loadingHandoff]);
 
   const enterRoom = useCallback(() => router.push("/lab/build/home"), [router]);
   const openBank = useCallback(() => router.push("/app/blend"), [router]);
-  const openBankFromRoom = useCallback((origin: RoomTemplate | "together", roomPersona: Persona, estimate?: number) => {
-    try { sessionStorage.setItem("mylab-bank-room-" + roomPersona, origin); } catch { /* Use the default room if the tab's storage is unavailable. */ }
-    if (roomPersona !== persona) savePreference("mylab-persona", roomPersona);
-    if (estimate !== undefined) savePreference("mylab-furnishing-" + roomPersona, String(estimate));
-    router.push(estimate === undefined ? "/app/blend" : "/app/plan/utama");
-  }, [router, persona]);
+  const openBankFromRoom = useCallback((source: RoomBankSource, roomPersona: Persona, estimate?: number) => {
+    const draft: RoomBankHandoff = { ...source, persona: roomPersona, estimate };
+    try {
+      sessionStorage.setItem(roomBankStorage, JSON.stringify(draft));
+      window.dispatchEvent(new Event("mylab-preference"));
+    } catch { /* The standalone bank route remains available. */ }
+    router.push(estimate === undefined ? "/app/blend?from=room" : "/app/plan/utama?from=room");
+  }, [router]);
   const returnToRoom = useCallback(() => {
+    if (returnHref) {
+      router.push(returnHref);
+      return;
+    }
     let origin: string | null = null;
     try { origin = sessionStorage.getItem("mylab-bank-room-" + persona); } catch { /* The default room is still available. */ }
     if (origin === "together" || roomTemplates.some(([id]) => id === origin)) router.push("/lab/build/" + origin);
     else enterRoom();
-  }, [enterRoom, persona, router]);
+  }, [enterRoom, persona, returnHref, router]);
   const openPayments = useCallback(() => router.push("/app/payments/utama"), [router]);
   const choose = (value: Persona, guided: boolean) => {
     savePreference("mylab-persona", value);
@@ -134,7 +156,7 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
   };
   const nav = [
     { href: "/lab/explore", label: t(["Jelajah kota", "Explore town"]), active: area === "lab" && view !== "build" && view !== "invite" },
-    { href: "/lab/build/home", label: t(["Ruang saya", "My room"]), active: area === "lab" && (view === "build" || view === "invite") },
+    { href: returnHref ?? "/lab/build/home", label: t(["Ruang saya", "My room"]), active: area === "lab" && (view === "build" || view === "invite") },
     { href: "/app/workspace", label: t(["Bank simulasi", "Demo banking"]), active: area === "app" },
   ];
 
@@ -169,7 +191,8 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
         {view === "build" && <nav className="room-templates" aria-label={t(["Templat kamar", "Room templates"])}>
           {roomTemplates.map(([id, label]) => <Link key={id} className="button secondary" aria-current={template === id ? "page" : undefined} href={"/lab/build/" + id}>{t(label)}</Link>)}
         </nav>}
-        <RoomExperience key={persona + roomReset + template} roomKey={persona + "-" + roomReset} language={language} persona={persona} progress={finance?.financials.progress ?? 0} inviteToken={view === "invite" ? detail : undefined} template={template} showTogether={detail === "together"} onOpenBank={openBankFromRoom} />
+        {loadingHandoff ? <p role="status">{t(["Memulihkan ruang…", "Restoring room…"])}</p> :
+          <RoomExperience key={`${persona}-${roomReset}-${template}-${resumeRoomId === null ? "personal" : resumeRoomId ?? "active"}`} roomKey={persona + "-" + roomReset} language={language} persona={persona} progress={finance?.financials.progress ?? 0} inviteToken={view === "invite" ? detail : undefined} template={template} showTogether={detail === "together"} resumeRoomId={resumeRoomId} onOpenBank={openBankFromRoom} />}
       </>}
       {area === "lab" && view === "quests" && <Journey language={language} persona={persona} finance={finance} financialStatus={financialStatus} refresh={() => refreshFinance((value) => value + 1)} checkpoint={checkpoint} />}
       {area === "lab" && (!view || view === "explore") && <>
@@ -190,7 +213,8 @@ export function Site({ path, checkpoint = false }: { path: string[]; checkpoint?
           <Link className="subtle-link" href="/app/continuity">{t(["Rekap perjalanan", "Journey recap"])} <ArrowUpRight size={16} /></Link>
           <Link className="subtle-link" href="/app/privacy">{t(["Privasi & akses", "Privacy & access"])} <ArrowUpRight size={16} /></Link>
         </div>
-        <Finance key={persona} language={language} mode={persona} scenario={scenario} furnishingEstimate={furnishingEstimate} initialView={view} onOpenLab={returnToRoom} onProgress={setProgress} />
+        {loadingHandoff ? <p role="status">{t(["Memuat rencana…", "Loading plan…"])}</p> :
+          <Finance key={persona} language={language} mode={persona} scenario={scenario} furnishingEstimate={furnishingEstimate} furnishingSource={furnishingSource} initialView={view} onOpenLab={returnToRoom} onProgress={setProgress} />}
       </>}
       {area === "share" && <ShareCard language={language} slug={view} />}
     </main>
@@ -295,7 +319,10 @@ function Demo({ language, persona, choose, setProgress }: { language: Language; 
       if (!response.ok) throw new Error("Reset failed");
       localStorage.removeItem("mylab-scenario-" + persona);
       localStorage.removeItem("mylab-furnishing-" + persona);
-      try { sessionStorage.removeItem("mylab-bank-room-" + persona); } catch { /* Reset the persistent demo data even if session storage is unavailable. */ }
+      try {
+        sessionStorage.removeItem("mylab-bank-room-" + persona);
+        if (parseRoomBankHandoff(readRoomBankStorage())?.persona === persona) sessionStorage.removeItem(roomBankStorage);
+      } catch { /* Reset the persistent demo data even if session storage is unavailable. */ }
       localStorage.removeItem("mylab-checkpoint-" + persona);
       localStorage.removeItem("mylab-active-quest-" + persona);
       localStorage.removeItem("mylab-housing-since-" + persona);

@@ -25,6 +25,7 @@ interface Props {
   mode?: Persona
   scenario?: keyof typeof scenarios
   furnishingEstimate?: number
+  furnishingSource?: string
 }
 
 const allViews: View[] = ['onboarding', 'workspace', 'blend', 'plan', 'fund', 'payments', 'goals']
@@ -100,7 +101,7 @@ async function requestFinance(persona: Persona, options?: RequestInit): Promise<
 
 type Confirm = { operation: FinanceOperation; title: string; description: string; trigger: HTMLElement | null }
 
-export default function FinanceExperience({ language, onOpenLab, onProgress, initialView, mode = 'raka', scenario, furnishingEstimate }: Props) {
+export default function FinanceExperience({ language, onOpenLab, onProgress, initialView, mode = 'raka', scenario, furnishingEstimate, furnishingSource }: Props) {
   const [navigation, setNavigation] = useState<{ preset?: string; view: View }>(() => ({ preset: initialView, view: normalizeView(initialView) }))
   const view = navigation.preset === initialView ? navigation.view : normalizeView(initialView)
   const [snapshot, setSnapshot] = useState<FinanceSnapshot | null>(null)
@@ -263,7 +264,7 @@ export default function FinanceExperience({ language, onOpenLab, onProgress, ini
             <Blend language={language} current={data.blend} busy={busy} onChoose={(style) => void commit({ type: 'blend', style }, 'plan')} />
           )}
           {view === 'plan' && (
-            <PlanPanel key={data.plan.version} data={data} language={language} busy={busy} scenario={scenario} furnishingEstimate={furnishingEstimate} onApprove={(plan) => review(
+            <PlanPanel key={data.plan.version} data={data} language={language} busy={busy} scenario={scenario} furnishingEstimate={furnishingEstimate} furnishingSource={furnishingSource} onApprove={(plan) => review(
               { type: 'approve', expectedVersion: data.plan.version, plan },
               t('Setujui rencana simulasi?', 'Approve this simulated plan?'),
               t(`Targetmu ${money(plan.target)} dengan buffer ${money(plan.buffer)}.`, `Your target is ${money(plan.target)} with a ${money(plan.buffer)} reserve.`),
@@ -414,10 +415,11 @@ function MoneyField({ name, value, onChange, min = 0 }: { name: string; value: n
   return <label className={styles.field}>{name}<span><span>Rp</span><input type="number" inputMode="numeric" min={min} max={maxFinanceAmount} step={1} required value={value} onChange={(event) => onChange(Number(event.target.value))} /></span></label>
 }
 
-function PlanPanel({ data, language, busy, scenario, furnishingEstimate, onApprove }: BaseProps & {
+function PlanPanel({ data, language, busy, scenario, furnishingEstimate, furnishingSource, onApprove }: BaseProps & {
   busy: boolean
   scenario: Props['scenario']
   furnishingEstimate?: number
+  furnishingSource?: string
   onApprove: (plan: Draft) => void
 }) {
   const t = (id: string, en: string) => language === 'id' ? id : en
@@ -445,7 +447,7 @@ function PlanPanel({ data, language, busy, scenario, furnishingEstimate, onAppro
     ['target', t('Target tujuan', 'Goal target'), 1],
   ]
   return <>
-    {scenario ? <HousingForecast key={scenario} scenario={scenarios[scenario]} language={language} setup={setup}
+    {scenario ? <HousingForecast key={scenario} scenario={scenarios[scenario]} language={language} setup={setup} furnishingSource={furnishingSource}
       baseEssentials={personas[data.owner].expenses - demoRent}
       appliedExpenses={appliedScenario === scenario ? draft.expenses : undefined}
       onApply={(expenses) => {
@@ -456,7 +458,7 @@ function PlanPanel({ data, language, busy, scenario, furnishingEstimate, onAppro
     /> : setup !== undefined && <section className={styles.panel} aria-label={t('Furnitur ruang', 'Room furnishings')}>
       <h2>{t('Furnitur ruang', 'Room furnishings')}</h2>
       <dl className={styles.allocations}>
-        <div><dt>{t('Estimasi furnitur sekali beli', 'One-time furnishing estimate')}</dt><dd>{money(setup)}</dd></div>
+        <FurnishingCost amount={setup} source={furnishingSource} language={language} />
       </dl>
     </section>}
     <form className={styles.panel} onSubmit={(event) => { event.preventDefault(); onApprove(draft) }}>
@@ -495,10 +497,20 @@ function PlanPanel({ data, language, busy, scenario, furnishingEstimate, onAppro
   </form><MultiGoalPreview language={language} feasible={plan.saving} contribution={data.plan.contribution} /></>
 }
 
-function HousingForecast({ scenario, language, setup, baseEssentials, appliedExpenses, onApply }: {
+function FurnishingCost({ amount, source, language }: { amount: number; source?: string; language: Locale }) {
+  const roomName = source?.trim()
+  return <div>
+    <dt>{language === 'id' ? 'Estimasi furnitur sekali beli' : 'One-time furnishing estimate'}</dt>
+    <dd>{formatMoney(amount, language)}</dd>
+    {roomName && <dd className={styles.furnishingSource}>{language === 'id' ? `Dari tata letak ${roomName}` : `From the ${roomName} layout`}</dd>}
+  </div>
+}
+
+function HousingForecast({ scenario, language, setup, furnishingSource, baseEssentials, appliedExpenses, onApply }: {
   scenario: (typeof scenarios)[keyof typeof scenarios]
   language: Locale
   setup?: number
+  furnishingSource?: string
   baseEssentials: number
   appliedExpenses?: number
   onApply: (expenses: number) => void
@@ -525,7 +537,7 @@ function HousingForecast({ scenario, language, setup, baseEssentials, appliedExp
     {valid ? <dl className={styles.allocations} aria-live="polite">
       <div><dt>{t('Estimasi kebutuhan bulanan', 'Estimated monthly essentials')}</dt><dd>{money(recurring)}</dd></div>
       {setup !== undefined && <>
-        <div><dt>{t('Estimasi furnitur sekali beli', 'One-time furnishing estimate')}</dt><dd>{money(setup)}</dd></div>
+        <FurnishingCost amount={setup} source={furnishingSource} language={language} />
         <div><dt>{t('Estimasi pengeluaran bulan pertama', 'Estimated first-month costs')}</dt><dd>{money(recurring + setup)}</dd></div>
       </>}
     </dl> : <p role="status">{t('Masukkan nominal rupiah bulat dalam batas anggaran.', 'Enter whole rupiah amounts within the budget limit.')}</p>}

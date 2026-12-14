@@ -10,6 +10,11 @@ const endpoint = "/api/collaboration";
 
 export type FurnitureSaveResult = { ok: true; furniture: SharedFurniture[] } | { ok: false };
 
+type RoomRestore = {
+  inviteToken?: string;
+  resumeRoomId?: string | null;
+};
+
 class ResponseError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -51,14 +56,14 @@ function difference(base: RoomSnapshot["furniture"], next: RoomItem[]): Furnitur
   return changes;
 }
 
-export function useCollaboration({ inviteToken }: { language: Language; inviteToken?: string }) {
+export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { language: Language }) {
   const [room, setRoom] = useState<RoomSnapshot>();
   const [notice, setNotice] = useState<string>();
   const [status, setStatus] = useState<"idle" | "connected" | "connecting" | "offline">("idle");
   const [busy, setBusy] = useState(false);
   const [inviteUrl, setInviteUrl] = useState("");
-  const [restored, setRestored] = useState<{ inviteToken?: string }>();
-  const restoring = !restored || restored.inviteToken !== inviteToken;
+  const [restored, setRestored] = useState<RoomRestore>();
+  const restoring = !restored || restored.inviteToken !== inviteToken || restored.resumeRoomId !== resumeRoomId;
   const live = useRef<RoomSnapshot>(undefined);
   const epoch = useRef(0);
   const sending = useRef(false);
@@ -66,7 +71,7 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
   const lastPose = useRef(0);
   const poseTimeout = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const abandon = useCallback(() => {
+  const abandon = useCallback((affectedRoomId: string | undefined) => {
     epoch.current++;
     live.current = undefined;
     priorPose.current = undefined;
@@ -74,8 +79,10 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
     setInviteUrl("");
     setStatus("idle");
     try {
-      localStorage.removeItem(roomStorage);
-      localStorage.removeItem(acceptedStorage);
+      if (affectedRoomId && localStorage.getItem(roomStorage) === affectedRoomId) {
+        localStorage.removeItem(roomStorage);
+        localStorage.removeItem(acceptedStorage);
+      }
     } catch { /* Session remains usable without storage. */ }
   }, []);
 
@@ -87,13 +94,12 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
     setRoom(snapshot);
     setStatus("connected");
     if (snapshot.members.length > 1) setInviteUrl("");
-    try { localStorage.setItem(roomStorage, snapshot.id); } catch { /* Session remains usable without storage. */ }
   }, []);
 
-  const handleError = useCallback((error: unknown, currentEpoch: number) => {
+  const handleError = useCallback((error: unknown, currentEpoch: number, affectedRoomId?: string) => {
     if (currentEpoch !== epoch.current) return;
     if (error instanceof ResponseError) {
-      if (error.status === 403 && error.message === "access") abandon();
+      if (error.status === 403 && error.message === "access") abandon(affectedRoomId);
       if (error.status >= 500) setStatus("offline");
       setNotice(error.message);
     } else {
@@ -103,18 +109,29 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
   }, [abandon]);
 
   useEffect(() => {
-    let saved: string | null = null;
-    try {
-      if (!inviteToken || localStorage.getItem(acceptedStorage) === inviteToken) {
-        saved = localStorage.getItem(roomStorage);
-      }
-    } catch { /* Optional storage. */ }
+    let saved = resumeRoomId ?? null;
+    if (resumeRoomId === undefined) {
+      try {
+        if (!inviteToken || localStorage.getItem(acceptedStorage) === inviteToken) {
+          saved = localStorage.getItem(roomStorage);
+        }
+      } catch { /* Optional storage. */ }
+    }
     let disposed = false;
     let retry: ReturnType<typeof setTimeout>;
-    const currentEpoch = epoch.current;
+    const currentEpoch = ++epoch.current;
+    live.current = undefined;
+    priorPose.current = undefined;
     const finish = () => {
-      if (!disposed) setRestored({ inviteToken });
+      if (!disposed) setRestored({ inviteToken, resumeRoomId });
     };
+    queueMicrotask(() => {
+      if (disposed || currentEpoch !== epoch.current) return;
+      setRoom(undefined);
+      setNotice(undefined);
+      setInviteUrl("");
+      setStatus("idle");
+    });
     async function restore(savedId: string) {
       try {
         const result = await request(undefined, savedId);
@@ -128,21 +145,22 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
           finish();
           return;
         }
-        handleError(error, currentEpoch);
+        handleError(error, currentEpoch, savedId);
         if (!(error instanceof ResponseError) || error.status >= 500) {
           retry = setTimeout(() => void restore(savedId), 1250);
         } else finish();
       }
     }
-    if (saved) void restore(saved);
+    if (saved !== null) void restore(saved);
     else queueMicrotask(finish);
     return () => {
       disposed = true;
       clearTimeout(retry);
     };
-  }, [inviteToken, applySnapshot, handleError]);
+  }, [inviteToken, resumeRoomId, applySnapshot, handleError]);
 
-  const roomId = room?.id;
+  const activeRoom = restoring ? undefined : room;
+  const roomId = activeRoom?.id;
   useEffect(() => {
     if (!roomId) return;
     let disposed = false;
@@ -160,7 +178,7 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
           setNotice((previous) => previous === "unavailable" ? undefined : previous);
         }
       } catch (error) {
-        if (!disposed) handleError(error, currentEpoch);
+        if (!disposed) handleError(error, currentEpoch, roomId);
       } finally {
         if (!disposed && currentEpoch === epoch.current) {
           timer = setTimeout(poll, document.visibilityState === "hidden" ? 3000 : 650);
@@ -177,6 +195,7 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
   }, [roomId, applySnapshot, handleError]);
 
   const submit = useCallback(async (input: RoomCommand, onAcknowledged?: (room: RoomSnapshot | undefined) => void) => {
+    if (restoring) return false;
     if (sending.current) {
       setNotice("busy");
       return false;
@@ -189,33 +208,34 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
     try {
       const result = await request(input);
       if (currentEpoch !== epoch.current) return false;
-      if (input.action === "create" || input.action === "accept") {
+      if ((input.action === "create" || input.action === "accept") && result.room) {
         try {
+          localStorage.setItem(roomStorage, result.room.id);
           if (input.action === "accept") localStorage.setItem(acceptedStorage, input.invite);
           else localStorage.removeItem(acceptedStorage);
         } catch { /* Session remains usable without storage. */ }
       }
-      if (input.action === "leave") abandon();
+      if (input.action === "leave") abandon(input.roomId);
       else applySnapshot(result.room, currentEpoch);
       onAcknowledged?.(result.room);
       if (result.invite) setInviteUrl(new URL(`/lab/invite/${result.invite}`, location.origin).href);
       return true;
     } catch (error) {
-      handleError(error, currentEpoch);
+      handleError(error, currentEpoch, "roomId" in input ? input.roomId : undefined);
       if (input.action === "create" || input.action === "accept") {
         setStatus((previous) => previous === "connecting" ? "idle" : previous);
       }
       if (error instanceof ResponseError && error.status === 409
         && (input.action === "edit" || input.action === "approveTarget")) {
         try { applySnapshot((await request(undefined, input.roomId)).room, currentEpoch); }
-        catch (refreshError) { handleError(refreshError, currentEpoch); }
+        catch (refreshError) { handleError(refreshError, currentEpoch, input.roomId); }
       }
       return false;
     } finally {
       sending.current = false;
       setBusy(false);
     }
-  }, [abandon, handleError, applySnapshot]);
+  }, [abandon, handleError, applySnapshot, restoring]);
 
   const publishPresence = useCallback((avatar: GamePresence) => {
     const previous = priorPose.current;
@@ -231,7 +251,7 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
       lastPose.current = Date.now();
       const currentEpoch = epoch.current;
       void request({ action: "heartbeat", roomId: current.id, avatar: pose })
-        .catch((error: unknown) => handleError(error, currentEpoch));
+        .catch((error: unknown) => handleError(error, currentEpoch, current.id));
     }, Math.max(0, 235 - (Date.now() - lastPose.current)));
   }, [handleError]);
 
@@ -247,16 +267,16 @@ export function useCollaboration({ inviteToken }: { language: Language; inviteTo
   }, [submit]);
 
   return {
-    room, busy, status, notice, restoring, inviteUrl, publishPresence, saveFurniture,
+    room: activeRoom, busy, status, notice, restoring, inviteUrl, publishPresence, saveFurniture,
     create: (name: string, furniture?: RoomItem[], template?: RoomTemplate) => submit({ action: "create", name, furniture, template }),
     accept: (name: string) => inviteToken ? submit({ action: "accept", invite: inviteToken, name }) : Promise.resolve(false),
-    generateInvite: () => room ? submit({ action: "invite", roomId: room.id }) : Promise.resolve(false),
-    sendMessage: (text: string) => room ? submit({ action: "chat", roomId: room.id, operationId: operationId(), text }) : Promise.resolve(false),
-    proposeTarget: (targetIdr: number) => room ? submit({ action: "proposeTarget", roomId: room.id, targetIdr }) : Promise.resolve(false),
-    approveTarget: (version: number, approve: boolean) => room ? submit({ action: "approveTarget", roomId: room.id, version, approve }) : Promise.resolve(false),
-    setConsent: (share: boolean) => room ? submit({ action: "consent", roomId: room.id, share }) : Promise.resolve(false),
-    revoke: (memberId: string) => room ? submit({ action: "revoke", roomId: room.id, memberId }) : Promise.resolve(false),
-    leave: () => room ? submit({ action: "leave", roomId: room.id }) : Promise.resolve(false),
+    generateInvite: () => roomId ? submit({ action: "invite", roomId }) : Promise.resolve(false),
+    sendMessage: (text: string) => roomId ? submit({ action: "chat", roomId, operationId: operationId(), text }) : Promise.resolve(false),
+    proposeTarget: (targetIdr: number) => roomId ? submit({ action: "proposeTarget", roomId, targetIdr }) : Promise.resolve(false),
+    approveTarget: (version: number, approve: boolean) => roomId ? submit({ action: "approveTarget", roomId, version, approve }) : Promise.resolve(false),
+    setConsent: (share: boolean) => roomId ? submit({ action: "consent", roomId, share }) : Promise.resolve(false),
+    revoke: (memberId: string) => roomId ? submit({ action: "revoke", roomId, memberId }) : Promise.resolve(false),
+    leave: () => roomId ? submit({ action: "leave", roomId }) : Promise.resolve(false),
   };
 }
 

@@ -129,11 +129,11 @@ test("keeps workspace and apartment layouts separate on a narrow viewport", asyn
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
   await page.getByRole("button", { name: "Atur rencana tabungan" }).click();
-  await expect(page).toHaveURL(/\/app\/plan\/utama$/);
+  await expect(page).toHaveURL(/\/app\/plan\/utama\?from=room$/);
   await expect(page.getByText("Estimasi furnitur sekali beli", { exact: true })).toBeVisible();
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Kembali ke kamar" }).click();
-  await expect(page).toHaveURL(/\/lab\/build\/workspace$/);
+  await expect(page).toHaveURL(/\/lab\/build\/workspace\?from=bank$/);
   await expect(items.locator("option", { hasText: /^Lampu / })).toHaveCount(2);
 
   await page.goto("/lab/build/apartment", { waitUntil: "domcontentloaded" });
@@ -145,6 +145,45 @@ test("keeps workspace and apartment layouts separate on a narrow viewport", asyn
   await page.goto("/lab/build/workspace", { waitUntil: "domcontentloaded" });
   await expect(items.locator("option")).toHaveCount(original + 1);
   await expect(items.locator("option", { hasText: /^Lampu / })).toHaveCount(2);
+});
+
+test("each tab keeps its room, furnishing estimate, and banking persona through reload", async ({ page, context }) => {
+  await page.goto("/lab/build/workspace");
+  await page.getByRole("button", { name: "Tanaman", exact: true }).click();
+  await page.getByRole("button", { name: "Letakkan", exact: true }).click();
+  await expect(page.getByText("Tata letak disimpan.", { exact: true })).toBeVisible();
+  const studioItems = page.getByRole("combobox", { name: "Objek di kamar" });
+  const editedItem = await studioItems.inputValue();
+  expect(editedItem).toMatch(/^item-/);
+
+  await page.getByRole("button", { name: "Atur rencana tabungan" }).click();
+  await expect(page.getByText("Dari tata letak Studio Kreator", { exact: true })).toBeVisible();
+
+  const other = await context.newPage();
+  try {
+    await other.goto("/discover/creator");
+    await other.getByRole("link", { name: "Mulai skenario" }).click();
+    await other.goto("/lab/build/apartment");
+    await other.getByRole("button", { name: "Atur rencana tabungan" }).click();
+    await expect(other.getByText("Dari tata letak Apartemen Nusa", { exact: true })).toBeVisible();
+    await expect(other.getByLabel("Proyeksi pendapatan bulanan")).toHaveValue("4800000");
+
+    await page.reload();
+    await expect(page.getByText("Dari tata letak Studio Kreator", { exact: true })).toBeVisible();
+    await expect(page.getByText("Estimasi furnitur sekali beli", { exact: true }).locator("..")).toContainText("Rp3.075.000");
+    await expect(page.getByLabel("Kebutuhan dan tagihan")).toHaveValue("4200000");
+    await page.getByRole("button", { name: "Kembali ke kamar" }).click();
+    await expect(page).toHaveURL(/\/lab\/build\/workspace\?from=bank$/);
+    await studioItems.selectOption(editedItem);
+    await expect(page.getByLabel("Kolom", { exact: true })).toHaveValue("5");
+    await expect(page.getByLabel("Baris", { exact: true })).toHaveValue("5");
+
+    await other.getByRole("navigation", { name: "Navigasi utama" }).getByRole("link", { name: "Ruang saya" }).click();
+    await expect(other).toHaveURL(/\/lab\/build\/apartment\?from=bank$/);
+    await expect(other.getByText("Apartemen Nusa", { exact: true })).toBeVisible();
+  } finally {
+    await other.close();
+  }
 });
 
 test.describe("city conversations", () => {

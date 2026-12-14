@@ -1,9 +1,10 @@
 import { notFound } from "next/navigation";
 import { Site } from "@/components/site";
+import type { RoomJourney } from "@/components/room-bank";
 
 export default async function Page({ params, searchParams }: {
   params: Promise<{ segments?: string[] }>;
-  searchParams: Promise<{ checkpoint?: string | string[] }>;
+  searchParams: Promise<{ checkpoint?: string | string[]; from?: string | string[] }>;
 }) {
   const path = (await params).segments ?? [];
   const [area, view, detail] = path;
@@ -16,6 +17,9 @@ export default async function Page({ params, searchParams }: {
     area === "share" && path.length === 2
   );
   if (!supported) notFound();
-  const checkpoint = area === "lab" && view === "quests" && (await searchParams).checkpoint === "station";
-  return <Site path={path} checkpoint={checkpoint} />;
+  const query = await searchParams;
+  const checkpoint = area === "lab" && view === "quests" && query.checkpoint === "station";
+  const roomJourney: RoomJourney | undefined = area === "app" && query.from === "room" ? "bank"
+    : area === "lab" && view === "build" && query.from === "bank" ? "room" : undefined;
+  return <Site path={path} checkpoint={checkpoint} roomJourney={roomJourney} />;
 }

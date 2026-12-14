@@ -6,27 +6,30 @@ import { useMemo, useState } from "react";
 import Collaboration, { useCollaboration } from "@/features/collaboration/collaboration-experience";
 import { templates, type RoomItem, type RoomTemplate } from "@/game/world";
 import { translate, type Language, type Persona } from "./content";
+import type { RoomBankSource } from "./room-bank";
 
 const Game = dynamic(() => import("@/game/game-experience"), { ssr: false });
 
-export function RoomExperience({ language, persona, progress, inviteToken, onOpenBank, roomKey, template, showTogether }: {
+export function RoomExperience({ language, persona, progress, inviteToken, onOpenBank, roomKey, template, showTogether, resumeRoomId }: {
   language: Language;
   persona: Persona;
   progress: number;
   inviteToken?: string;
-  onOpenBank: (origin: RoomTemplate | "together", persona: Persona, furnishingEstimate?: number) => void;
+  onOpenBank: (source: RoomBankSource, persona: Persona, furnishingEstimate?: number) => void;
   roomKey?: string;
   template: RoomTemplate;
   showTogether?: boolean;
+  resumeRoomId?: string | null;
 }) {
-  const collaboration = useCollaboration({ language, inviteToken });
+  const collaboration = useCollaboration({ language, inviteToken, resumeRoomId });
   const room = collaboration.room;
   const editorState = collaboration.status === "offline" && (room || collaboration.restoring) ? "offline"
     : collaboration.restoring || collaboration.status === "connecting" ? "loading" : undefined;
   const self = room?.members.find((member) => member.id === room.selfId);
   const bankPersona = self ? (self.role === "owner" ? "raka" : "naya") : persona;
-  const roomOrigin = room ? "together" : template;
-  const openBank = () => onOpenBank(roomOrigin, bankPersona);
+  const roomTemplate = room?.template ?? template;
+  const source = { template: roomTemplate, roomId: room?.id };
+  const openBank = () => onOpenBank(source, bankPersona);
   const [localFurniture, setLocalFurniture] = useState<RoomItem[]>();
   const remotePlayers = useMemo(() => room?.members
     .filter((member) => member.id !== room.selfId && member.online && member.avatar)
@@ -38,9 +41,9 @@ export function RoomExperience({ language, persona, progress, inviteToken, onOpe
       language={language}
       progress={progress * 100}
       onOpenBank={openBank}
-      onPlanFurnishing={(estimate) => onOpenBank(roomOrigin, bankPersona, estimate)}
+      onPlanFurnishing={(estimate) => onOpenBank(source, bankPersona, estimate)}
       storageKey={roomKey ?? persona}
-      template={room?.template ?? template}
+      template={roomTemplate}
       roomItems={room?.furniture}
       remotePlayers={remotePlayers}
       playerLabel={self?.name}

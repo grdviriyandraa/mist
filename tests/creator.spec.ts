@@ -15,7 +15,7 @@ test('Dimas keeps savings and revises a variable-income plan after project incom
   await page.getByRole('link', { name: 'Mulai skenario' }).click()
   await page.getByRole('navigation', { name: 'Navigasi utama' }).getByRole('link', { name: 'Ruang saya' }).click()
   await page.getByRole('button', { name: /Atur rencana tabungan/ }).click()
-  await expect(page).toHaveURL(/\/app\/plan\/utama$/)
+  await expect(page).toHaveURL(/\/app\/plan\/utama\?from=room$/)
   await page.getByRole('navigation', { name: 'Menu finansial' }).getByRole('button', { name: 'Financial Blend' }).click()
   await page.getByRole('button', { name: /Wirausaha/ }).click()
   await page.getByRole('button', { name: /Gunakan pilihan/ }).click()

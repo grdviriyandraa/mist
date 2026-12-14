@@ -37,10 +37,12 @@ test('keyboard cancellation restores focus and approval focuses the funding view
   await expect(page.getByLabel('Jenis penerimaan')).toBeFocused()
 })
 
-test('Raka approves, funds, pays and updates room progress after settlement', async ({ page }) => {
+test('Raka starts the plan in the studio and returns with settled goal progress', async ({ page }) => {
   test.setTimeout(120_000)
-  await page.goto('/app/plan/raka', { waitUntil: 'domcontentloaded' })
+  await page.goto('/lab/build/workspace', { waitUntil: 'domcontentloaded' })
+  await page.getByRole('button', { name: 'Atur rencana tabungan' }).click()
   await expect(page.getByRole('heading', { name: 'Rancang alokasi bulanan' })).toBeVisible()
+  await expect(page.getByText('Dari tata letak Studio Kreator', { exact: true })).toBeVisible()
   await confirm(page, 'Tinjau persetujuan')
   await expect(page.getByRole('heading', { name: 'Isi dana simulasi' })).toBeVisible()
   await confirm(page, 'Tinjau pengisian dana')
@@ -79,7 +81,7 @@ test('Raka approves, funds, pays and updates room progress after settlement', as
   await navigation.getByRole('button', { name: 'Ringkasan' }).click()
   await expect(page.getByText('Rp600.000', { exact: true })).toBeVisible()
   await page.getByText('Kembali ke kamar', { exact: true }).click()
-  await expect(page).toHaveURL(/\/lab\/build\//)
+  await expect(page).toHaveURL(/\/lab\/build\/workspace\?from=bank$/)
   await expect(page.getByRole('progressbar', { name: 'Progres tabungan' })).toHaveAttribute('value', '5')
 })
 
@@ -140,7 +142,7 @@ test('a housing forecast can be imported explicitly and caps the two-goal previe
 
   await page.goto('/lab/build/workspace', { waitUntil: 'domcontentloaded' })
   await page.getByRole('button', { name: 'Atur rencana tabungan' }).click()
-  await expect(page).toHaveURL(/\/app\/plan\/utama$/)
+  await expect(page).toHaveURL(/\/app\/plan\/utama\?from=room$/)
   const setup = housing.getByText('Estimasi furnitur sekali beli', { exact: true }).locator('..')
   const firstMonth = housing.getByText('Estimasi pengeluaran bulan pertama', { exact: true }).locator('..')
   await expect(setup).toContainText('Rp2.990.000')
