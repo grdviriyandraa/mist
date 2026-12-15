@@ -1,6 +1,18 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import type { RoomSnapshot } from "../src/features/collaboration/contracts";
 
+test("Together Mode has an entry directly above the mobile studio editor", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.goto("/lab/build/workspace");
+  const lobby = page.getByRole("region", { name: "Together Mode" });
+  const summary = page.locator("#together > summary");
+  await expect(lobby).toBeHidden();
+  await page.getByRole("button", { name: "Buka Together Mode" }).click();
+  await expect(summary).toBeFocused();
+  await expect(lobby.getByRole("button", { name: "Buat ruang privat" })).toBeVisible();
+  await expect(page.getByText("Studio Kreator", { exact: true })).toBeVisible();
+});
+
 test("only enables shared undo after the room acknowledges the edit", async ({ page }) => {
   await page.goto("/lab/build/together", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Buat ruang privat" }).click();
@@ -123,8 +135,14 @@ test("two isolated browser sessions share a private design, chat and consented g
     const trespass = await third.request.get(`/api/collaboration?roomId=${roomId}`);
     expect(trespass.status()).toBe(403);
 
+    const compose = partnerPanel.getByRole("textbox", { name: /Pesan untuk pasangan|Message your partner/i });
+    const starter = "Coba pindahkan sofa ke dekat jendela.";
+    await partnerPanel.getByRole("button", { name: starter, exact: true }).click();
+    await expect(compose).toHaveValue(starter);
+    await expect(compose).toBeFocused();
+    await expect(ownerPanel.getByRole("log").getByText(starter, { exact: true })).toHaveCount(0);
     const message = "Coba sofa di dekat meja";
-    await partnerPanel.getByRole("textbox", { name: /Pesan untuk pasangan|Message your partner/i }).fill(message);
+    await compose.fill(message);
     await partnerPanel.getByRole("button", { name: /^(Kirim|Send)$/i }).click();
     await expect(ownerPanel.getByRole("log").getByText(message)).toBeVisible();
 

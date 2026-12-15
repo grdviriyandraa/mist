@@ -212,6 +212,11 @@ export default function FinanceExperience({ language, onOpenLab, onProgress, ini
 
   const data = snapshot?.owner === mode ? snapshot : null
   const errorText = error ? (errorMessages[error] ?? errorMessages.unavailable)[languageIndex] : ''
+  const roomName = view === 'plan' ? furnishingSource?.trim() : undefined
+  const backLabel = t('Kembali ke kamar', 'Back to room')
+  const roomReturn = onOpenLab
+    ? <button type="button" onClick={onOpenLab} className={styles.back}><ArrowLeft size={17} aria-hidden="true" />{backLabel}</button>
+    : <Link href="/lab/build/studio" className={styles.back}><ArrowLeft size={17} aria-hidden="true" />{backLabel}</Link>
 
   return (
     <section className={styles.experience} aria-label={t('Simulasi keuangan', 'Banking simulation')}>
@@ -229,15 +234,16 @@ export default function FinanceExperience({ language, onOpenLab, onProgress, ini
             </button>
           ))}
         </nav>
-        {onOpenLab
-          ? <button type="button" onClick={onOpenLab} className={styles.back}><ArrowLeft size={17} aria-hidden="true" />{t('Kembali ke kamar', 'Back to room')}</button>
-          : <Link href="/lab/build/studio" className={styles.back}><ArrowLeft size={17} aria-hidden="true" />{t('Kembali ke kamar', 'Back to room')}</Link>}
+        {!roomName && roomReturn}
       </aside>
       <div className={styles.main}>
         <header className={styles.heading}>
           <span className={styles.simulation}><ShieldCheck aria-hidden="true" size={15} />{t('Simulasi demo kompetisi', 'Competition demo simulation')}</span>
           <h1 ref={heading} tabIndex={-1}>{titles[view]}</h1>
-          {(view === 'workspace' || view === 'onboarding') && <p>{t('Kelola dana simulasi dan lihat dampaknya terhadap tujuan di My Lab.', 'Manage simulated funds and see how they move your My Lab goal forward.')}</p>}
+          {roomName && <div className={styles.roomContext}>
+            <p><House size={16} aria-hidden="true" /> <span>{t('Ruang asal', 'Source room')} <strong>{roomName}</strong></span></p>
+            {roomReturn}
+          </div>}
         </header>
         {!data && <div className={styles.panel}>
           <p role="status">{errorText || t('Memuat akun simulasi…', 'Loading simulated account…')}</p>
@@ -330,6 +336,16 @@ function Workspace({ data, language, names, onNavigate }: BaseProps & { names: R
       ? 'fund' : financials.outstanding
         ? 'payments' : owner === 'dimas' && financials.saved > 0
           ? 'plan' : 'goals'
+  const nextReason = {
+    plan: data.approvedPlan
+      ? t('Tinjau kembali kontribusi saat pendapatan proyek berubah.', 'Review your contribution when projected project income changes.')
+      : t('Tinjau anggaran dan buffer sebelum mengisi saldo.', 'Review your budget and reserve before adding funds.'),
+    fund: t('Catat penerimaan untuk memulai transaksi simulasi.', 'Record a receipt to start making simulated transactions.'),
+    payments: t(`Ada ${money(financials.outstanding)} tagihan rutin yang perlu ditinjau.`, `Review ${money(financials.outstanding)} in outstanding bills.`),
+    goals: financials.executable.saving > 0
+      ? t(`Kamu bisa menyetor hingga ${money(financials.executable.saving)} ke tujuan.`, `You can contribute up to ${money(financials.executable.saving)} to your goal.`)
+      : t('Tinjau progres dan kapasitas untuk setoran berikutnya.', 'Review your progress and the capacity for your next contribution.'),
+  }[next]
   return <>
     <div className={styles.overviewGrid}>
       <div className={styles.balanceCard}>
@@ -350,14 +366,9 @@ function Workspace({ data, language, names, onNavigate }: BaseProps & { names: R
         </button>
       </div>
     </div>
-    <div className={styles.quickActions}>
-      {([['fund', ArrowDownLeft], ['payments', ArrowUpRight], ['goals', Target], ['plan', ListChecks]] as const).map(([item, Icon]) => (
-        <button type="button" key={item} onClick={() => onNavigate(item)}><Icon size={20} aria-hidden="true" /> {names[item]}</button>
-      ))}
-    </div>
     <div className={styles.nextAction}>
       <Compass size={22} aria-hidden="true" />
-      <div><strong>{t('Langkah berikutnya', 'Next step')}</strong><span>{t('Lanjutkan perjalanan finansialmu.', 'Continue your financial journey.')}</span></div>
+      <div><strong>{t('Langkah berikutnya', 'Next step')}</strong><span>{nextReason}</span></div>
       <button type="button" className={styles.primary} onClick={() => onNavigate(next)}>{names[next]} <ChevronRight size={17} aria-hidden="true" /></button>
     </div>
     {owner === 'dimas' && <div className={styles.panel}>
@@ -431,6 +442,7 @@ function PlanPanel({ data, language, busy, scenario, furnishingEstimate, furnish
   const plan = capacity(draft.income, draft.expenses, 0, draft.buffer, draft.contribution)
   const [costs, setCosts] = useState({ current: 3_800_000, future: 4_500_000 })
   const [appliedScenario, setAppliedScenario] = useState<Props['scenario']>()
+  const budgetHeading = useRef<HTMLHeadingElement>(null)
   const setup = typeof furnishingEstimate === 'number' && Number.isSafeInteger(furnishingEstimate) && furnishingEstimate >= 0 && furnishingEstimate <= maxFinanceAmount
     ? furnishingEstimate : undefined
   const creator = data.owner === 'dimas'
@@ -449,12 +461,14 @@ function PlanPanel({ data, language, busy, scenario, furnishingEstimate, furnish
   return <>
     {scenario ? <HousingForecast key={scenario} scenario={scenarios[scenario]} language={language} setup={setup} furnishingSource={furnishingSource}
       baseEssentials={personas[data.owner].expenses - demoRent}
+      draftExpenses={draft.expenses}
       appliedExpenses={appliedScenario === scenario ? draft.expenses : undefined}
       onApply={(expenses) => {
         setDraft((previous) => ({ ...previous, expenses }))
         setCosts((previous) => ({ ...previous, future: expenses }))
         setAppliedScenario(scenario)
       }}
+      onReviewBudget={() => budgetHeading.current?.focus()}
     /> : setup !== undefined && <section className={styles.panel} aria-label={t('Furnitur ruang', 'Room furnishings')}>
       <h2>{t('Furnitur ruang', 'Room furnishings')}</h2>
       <dl className={styles.allocations}>
@@ -462,7 +476,7 @@ function PlanPanel({ data, language, busy, scenario, furnishingEstimate, furnish
       </dl>
     </section>}
     <form className={styles.panel} onSubmit={(event) => { event.preventDefault(); onApprove(draft) }}>
-    <div className={styles.panelHeading}><h2>{t('Anggaran untuk satu bulan', 'One-month budget')}</h2>
+    <div className={styles.panelHeading}><h2 ref={budgetHeading} className={styles.budgetHeading} tabIndex={-1}>{t('Anggaran untuk satu bulan', 'One-month budget')}</h2>
       {data.approvedPlan && <span className={styles.tag}>{t('Disetujui', 'Approved')} v{data.approvedPlan.version}</span>}
     </div>
     <p>{t('Penghasilan di sini adalah estimasi perencanaan. Saldo akun berubah melalui transaksi simulasi yang berhasil.', 'Income here is a planning estimate. The account balance changes through settled simulated transactions.')}</p>
@@ -506,14 +520,16 @@ function FurnishingCost({ amount, source, language }: { amount: number; source?:
   </div>
 }
 
-function HousingForecast({ scenario, language, setup, furnishingSource, baseEssentials, appliedExpenses, onApply }: {
+function HousingForecast({ scenario, language, setup, furnishingSource, baseEssentials, draftExpenses, appliedExpenses, onApply, onReviewBudget }: {
   scenario: (typeof scenarios)[keyof typeof scenarios]
   language: Locale
   setup?: number
   furnishingSource?: string
   baseEssentials: number
+  draftExpenses: number
   appliedExpenses?: number
   onApply: (expenses: number) => void
+  onReviewBudget: () => void
 }) {
   const t = (id: string, en: string) => language === 'id' ? id : en
   const money = (value: number) => formatMoney(value, language)
@@ -522,6 +538,7 @@ function HousingForecast({ scenario, language, setup, furnishingSource, baseEsse
   const [essentials, setEssentials] = useState(baseEssentials)
   const recurring = rent + essentials
   const valid = [rent, essentials].every((value) => Number.isSafeInteger(value) && value >= 0) && recurring <= maxFinanceAmount
+  const applied = valid && appliedExpenses === recurring
   return <section className={styles.panel} aria-labelledby={titleId}>
     <div className={styles.forecastTitle}>
       <House size={20} aria-hidden="true" />
@@ -546,8 +563,15 @@ function HousingForecast({ scenario, language, setup, furnishingSource, baseEsse
       `Terapkan kebutuhan bulanan ke anggaran dan perkiraan biaya setelah pindah. Tagihan sewa pada simulasi pembayaran sebesar ${money(demoRent)}.`,
       `Apply the monthly essentials to the budget and expected costs after moving. The rent bill in the payment simulation is ${money(demoRent)}.`,
     )}</p>
-    <button type="button" className={styles.secondary} disabled={!valid} onClick={() => onApply(recurring)}>{t('Gunakan estimasi hunian', 'Use housing estimate')}</button>
-    {valid && appliedExpenses === recurring && <p role="status">{t('Estimasi diterapkan ke rancangan anggaran.', 'Estimate applied to the budget draft.')}</p>}
+    {valid && draftExpenses !== recurring && <p>{t(
+      `Kebutuhan di rancangan saat ini ${money(draftExpenses)}. Terapkan ${money(recurring)} dari estimasi ini.`,
+      `The budget draft has ${money(draftExpenses)} in essentials. Apply this estimate to use ${money(recurring)}.`,
+    )}</p>}
+    <div className={styles.actions}>
+      <button type="button" className={applied ? styles.secondary : styles.primary} disabled={!valid} onClick={() => onApply(recurring)}>{t('Gunakan estimasi hunian', 'Use housing estimate')}</button>
+      {applied && <button type="button" className={styles.textButton} onClick={onReviewBudget}>{t('Tinjau anggaran bulanan', 'Review monthly budget')} <ArrowRight size={16} aria-hidden="true" /></button>}
+    </div>
+    {applied && <p role="status">{t('Estimasi diterapkan ke rancangan anggaran.', 'Estimate applied to the budget draft.')}</p>}
   </section>
 }
 

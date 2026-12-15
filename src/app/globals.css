@@ -98,9 +98,18 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .site-footer > div { max-width: 1440px; margin: auto; padding: 14px clamp(18px, 4.6vw, 66px); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 13px; }
 .site-footer .logo { font-size: 14px; }
 .site-footer .bale-mark { width: 72px; height: 37px; }
-.room-together { margin-top: 18px; scroll-margin-top: 16px; }
-.room-together > summary { cursor: pointer; font-weight: 850; padding: 10px 0; }
-.room-together > summary svg { vertical-align: middle; margin-inline: 4px 8px; }
+.room-session { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding-bottom: 11px; }
+.room-session-label { display: inline-flex; align-items: center; gap: 7px; color: var(--brand-navy); font-size: 13px; }
+.room-session-label span { color: var(--muted); font-size: 12px; }
+.room-session-action, .room-editor-link { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 11px; color: var(--brand-navy); background: var(--white); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; font-weight: 780; }
+.room-session-action:hover, .room-editor-link:hover { background: var(--brand-tint); border-color: #a9bfe8; }
+.room-session-action svg:first-child { color: var(--brand-blue); }
+.room-together { margin-block: 16px; background: var(--white); border: 1px solid var(--line); border-radius: 15px; }
+.room-together > summary { min-height: 44px; cursor: pointer; font-weight: 830; padding: 13px 15px; scroll-margin-top: 14px; }
+.room-together[open] > summary { border-bottom: 1px solid var(--line); }
+.room-together > summary svg { color: var(--brand-blue); vertical-align: middle; margin-inline: 4px 8px; }
+.room-editor-link { margin: 0 15px 15px; }
+.room-editor-view canvas { scroll-margin-top: 14px; }
 .room-templates { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .room-templates [aria-current] { background: var(--brand-tint); border-color: #a9bfe8; }
 .campus-sessions { display: grid; gap: 8px; padding: 0; margin: 12px 0 16px; border: 0; min-inline-size: 0; max-width: 36rem; }

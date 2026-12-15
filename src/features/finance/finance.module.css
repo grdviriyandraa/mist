@@ -62,6 +62,11 @@
 .heading { min-width: 0; display: grid; justify-items: start; gap: 10px; margin-bottom: 8px; }
 .heading h1 { color: var(--finance-ink); font-size: clamp(30px, 4.2vw, 57px); line-height: 1.06; letter-spacing: -.04em; margin: 0; }
 .heading p, .panel p, .dialog p { color: #4a5d76; font-size: 14px; line-height: 1.6; margin: 0; }
+.roomContext { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; width: 100%; padding-top: 4px; border-top: 1px solid var(--finance-line); }
+.roomContext p { display: flex; align-items: center; gap: 7px; }
+.roomContext svg { flex: none; }
+.roomContext strong { color: var(--finance-ink); overflow-wrap: anywhere; }
+.roomContext .back { width: fit-content; margin: 0; color: var(--finance-blue); font-weight: 700; }
 .simulation, .tag {
   display: inline-flex;
   width: fit-content;
@@ -121,24 +126,6 @@
 .progressLine progress::-webkit-progress-value { background: var(--finance-blue); border-radius: 10px; }
 .progressLine progress::-moz-progress-bar { background: var(--finance-blue); border-radius: 10px; }
 
-.quickActions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.quickActions button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 62px;
-  padding: 10px;
-  border: 1px solid var(--finance-line);
-  border-radius: 12px;
-  background: #fff;
-  color: var(--finance-blue);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 670;
-  cursor: pointer;
-}
-.quickActions button:hover { background: var(--finance-tint); border-color: #b4c9ec; }
 .nextAction {
   display: flex;
   align-items: center;
@@ -155,6 +142,7 @@
 
 .panel h2, .dialog h2 { margin: 0; font-size: clamp(19px, 2vw, 24px); letter-spacing: -.022em; color: var(--finance-ink); }
 .panel h3 { margin: 5px 0 0; font-size: 16px; color: var(--finance-ink); }
+.budgetHeading { scroll-margin-top: 88px; }
 .panelHeading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .fieldGrid, .estimate { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .field, .slider { display: grid; gap: 7px; color: #243f63; font-size: 14px; font-weight: 600; }
@@ -308,8 +296,9 @@ button.row:hover { background: var(--finance-tint); }
 
 @media (max-width: 530px) {
   .main { padding: 16px; }
+  .roomContext .back { padding-inline-start: 0; }
   .overviewGrid, .fieldGrid, .productGrid, .allocations { grid-template-columns: minmax(0, 1fr); }
-  .quickActions, .styleGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .styleGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .nextAction { flex-wrap: wrap; }
   .nextAction > div { flex-basis: calc(100% - 40px); }
   .nextAction > button { margin-left: 36px; }
