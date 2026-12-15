@@ -1,9 +1,13 @@
 .experience {
-  --game-ink: #192f48;
-  --game-muted: #52677c;
-  --game-line: #dbe4e9;
-  --game-primary: #1763a3;
-  --game-mint: #edf6f1;
+  --game-ink: #162b4f;
+  --game-muted: #526580;
+  --game-line: #d5e1f3;
+  --game-hover-line: #86a9df;
+  --game-primary: #1552b6;
+  --game-primary-hover: #0e3d8e;
+  --game-tint: #eaf2ff;
+  --game-surface: #f4f7fd;
+  --game-track: #ceddf6;
   color: var(--game-ink);
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(248px, 300px);
@@ -12,8 +16,6 @@
 }
 
 .experience[data-mode="room"] {
-  --game-line: #dedfd3;
-  --game-primary: #1c5140;
   grid-template-columns: minmax(0, 1fr) minmax(285px, 326px);
 }
 
@@ -58,7 +60,7 @@
   gap: 8px;
   padding: 8px 13px;
   background: #fff;
-  box-shadow: 0 2px 6px #1f4b4c12;
+  box-shadow: 0 2px 6px #15346714;
   border-radius: 999px;
   font-size: .8rem;
   font-weight: 750;
@@ -69,7 +71,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #357b62;
+  background: var(--game-primary);
 }
 
 .canvas {
@@ -94,7 +96,7 @@
 .room .canvas[data-cursor="moving"] { cursor: grabbing; }
 
 .experience :is(button, select, input, canvas):focus-visible {
-  outline: 2px solid #1269a5;
+  outline: 2px solid var(--game-primary);
   outline-offset: 2px;
 }
 
@@ -107,7 +109,7 @@
   right: 13px;
   bottom: 13px;
   display: flex;
-  box-shadow: 0 3px 8px #163e4c20;
+  box-shadow: 0 3px 8px #15346720;
   border: 1px solid #fff;
   border-radius: 12px;
   overflow: hidden;
@@ -115,7 +117,7 @@
 
 .zoom button {
   color: var(--game-ink);
-  background: #fafdfd;
+  background: var(--game-surface);
   border: 0;
   width: 44px;
   min-height: 43px;
@@ -130,7 +132,12 @@
 }
 
 .zoom button[aria-pressed="true"], .zoom button:hover {
-  background: #e7f2fc;
+  color: var(--game-primary);
+  background: var(--game-tint);
+}
+
+.experience .zoom button:focus-visible {
+  outline-offset: -3px;
 }
 
 .toolbar {
@@ -184,9 +191,9 @@
 }
 
 .secondary:hover, .secondary[aria-pressed="true"] {
-  border-color: #84accb;
+  border-color: var(--game-hover-line);
   color: var(--game-primary);
-  background: #eff8ff;
+  background: var(--game-tint);
 }
 
 .secondary:disabled {
@@ -202,8 +209,8 @@
 }
 
 .notice {
-  background: #fafcfc;
-  border-top: 1px solid #e9eff2;
+  background: var(--game-surface);
+  border-top: 1px solid var(--game-line);
   color: var(--game-muted);
   padding: 8px 14px;
   min-height: 35px;
@@ -252,8 +259,8 @@
 }
 
 .poi:hover, .poi[aria-pressed="true"] {
-  border-color: #a7c6dd;
-  background: #eef6fd;
+  border-color: var(--game-hover-line);
+  background: var(--game-tint);
 }
 
 .poiArrow {
@@ -272,7 +279,7 @@
 }
 
 .dialogue {
-  background: #f0f5f8;
+  background: var(--game-tint);
   border-radius: 13px;
   padding: 11px;
   font-size: .78rem;
@@ -291,7 +298,7 @@
 }
 
 .dialogue :is(h3, h4):focus-visible {
-  outline: 2px solid #1269a5;
+  outline: 2px solid var(--game-primary);
   outline-offset: 3px;
 }
 
@@ -370,11 +377,8 @@
 }
 
 .primary:hover {
-  background: #124d7f;
-}
-
-.experience[data-mode="room"] .primary:hover {
-  background: #194534;
+  background: var(--game-primary-hover);
+  border-color: var(--game-primary-hover);
 }
 
 .primary:disabled {
@@ -388,12 +392,12 @@
   align-items: center;
   padding: 10px;
   border-radius: 11px;
-  background: #edf6f1;
+  background: var(--game-tint);
   font-size: .78rem;
 }
 
 .roomSummary strong {
-  color: #28664d;
+  color: var(--game-primary);
   font-size: .95rem;
 }
 
@@ -404,16 +408,16 @@
   border: 0;
   border-radius: 10px;
   overflow: hidden;
-  background: #d8e6de;
-  accent-color: #357b62;
+  background: var(--game-track);
+  accent-color: var(--game-primary);
 }
 
 .roomSummary progress::-webkit-progress-bar {
-  background: #d8e6de;
+  background: var(--game-track);
 }
 
 .roomSummary progress::-webkit-progress-value {
-  background: #357b62;
+  background: var(--game-primary);
 }
 
 .editorTitle {
@@ -467,14 +471,14 @@
   color: var(--game-ink);
   border: 1px solid var(--game-line);
   border-radius: 10px;
-  background: #f7f5ee;
+  background: var(--game-surface);
   padding: 5px 2px;
   cursor: grab;
 }
 
 .furniture button:hover, .furniture button[aria-pressed="true"] {
-  border-color: #a5bdac;
-  background: #edf3e8;
+  border-color: var(--game-hover-line);
+  background: var(--game-tint);
 }
 
 .furnitureThumbnail {
@@ -499,7 +503,7 @@
 
 .objectDetails {
   padding: 9px 10px;
-  background: #f4f4eb;
+  background: var(--game-surface);
   border-radius: 9px;
   display: flex;
   align-items: center;
@@ -512,7 +516,7 @@
 .objectDetails small, .estimate small {
   display: block;
   margin-top: 3px;
-  color: #475e53;
+  color: var(--game-muted);
   font-size: .72rem;
 }
 
@@ -533,7 +537,7 @@
   height: 31px;
   border: 3px solid #fff;
   border-radius: 50%;
-  box-shadow: 0 0 0 1px #abb8c1;
+  box-shadow: 0 0 0 1px var(--game-hover-line);
   cursor: pointer;
 }
 
@@ -542,12 +546,12 @@
 }
 
 .estimate {
-  background: #f1f2e9;
+  background: var(--game-surface);
   padding: 11px 12px;
 }
 
 .estimate strong {
-  color: #1e503f;
+  color: var(--game-primary);
   font-variant-numeric: tabular-nums;
 }
 

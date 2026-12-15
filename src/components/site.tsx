@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Building2, Compass, Globe2, Home, Landmark, MapPin, Menu, Share2, X } from "lucide-react";
+import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Compass, Globe2, Home, Landmark, MapPin, Menu, Share2, X } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { campaigns, campusSessions, isCampaign, isPersona, personas, playbooks, translate, type CampusSession, type Language, type Persona } from "./content";
 import type { FinanceSnapshot } from "@/features/finance/store";
@@ -169,10 +169,7 @@ export function Site({ path, checkpoint = false, roomJourney }: { path: string[]
     <a className="skip-link" href="#main">{t(["Ke konten", "Skip to content"])}</a>
     <header className="topbar">
       <div className="topbar-inner">
-        <Link className="logo" href="/" aria-label="balé My Lab">
-          <span className="logo-mark"><Building2 size={20} strokeWidth={2.2} /></span>
-          <span>balé <strong>My Lab</strong></span>
-        </Link>
+        <BrandLink />
         <nav aria-label={t(["Navigasi utama", "Main navigation"])} className={mobileMenu ? "top-nav is-open" : "top-nav"}>
           {nav.map(({href, label, active}) => <Link aria-current={active ? "page" : undefined} href={href} key={href} onClick={() => setMobileMenu(false)}>{label}</Link>)}
         </nav>
@@ -214,6 +211,7 @@ export function Site({ path, checkpoint = false, roomJourney }: { path: string[]
       </>}
       {area === "app" && view !== "continuity" && view !== "privacy" && <>
         <div className="bank-links">
+          <div className="bank-brand"><BaleMark alt="balé by BTN" /></div>
           {scenario && <Link className="subtle-link bank-scenario" href="/lab/explore"><MapPin size={15} /> {scenario === "kos" ? t(["Skenario kos", "Boarding room scenario"]) : t(["Skenario apartemen", "Apartment scenario"])}</Link>}
           <Link className="subtle-link" href="/app/continuity">{t(["Rekap perjalanan", "Journey recap"])} <ArrowUpRight size={16} /></Link>
           <Link className="subtle-link" href="/app/privacy">{t(["Privasi & akses", "Privacy & access"])} <ArrowUpRight size={16} /></Link>
@@ -223,8 +221,20 @@ export function Site({ path, checkpoint = false, roomJourney }: { path: string[]
       </>}
       {area === "share" && <ShareCard language={language} slug={view} />}
     </main>
-    <footer className="site-footer"><div><Link href="/">balé <strong>My Lab</strong></Link><span>{t(demoLabel)}</span></div></footer>
+    <footer className="site-footer"><div><BrandLink /><span>{t(demoLabel)}</span></div></footer>
   </>;
+}
+
+function BaleMark({ alt = "" }: { alt?: string }) {
+  return <span className="bale-mark">
+    <Image src="/assets/bale-by-btn.png" width={240} height={240} alt={alt} unoptimized />
+  </span>;
+}
+
+function BrandLink() {
+  return <Link className="logo" href="/" aria-label="balé My Lab">
+    <BaleMark /><strong>My Lab</strong>
+  </Link>;
 }
 
 function HomePage({ language, choose }: { language: Language; choose: (persona: Persona, guided: boolean) => void }) {

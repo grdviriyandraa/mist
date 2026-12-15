@@ -46,6 +46,8 @@ Penerimaan rilis masih mencakup uji dua perangkat fisik, deploy dengan PostgreSQ
 
 `public/assets/kota-komuter.webp` adalah ilustrasi asli yang dibuat dengan ImageGen bawaan untuk landing page. Prompt meminta ilustrasi isometrik kawasan komuter Jakarta fiktif dengan kereta biru-putih, ruko beratap terakota, taman, pepohonan tropis dan cahaya pagi dalam gaya editorial arsitektur tanpa merek. Gambar dipadatkan ke WebP. Geometri, karakter dan furnitur interaktif digambar oleh renderer di `src/game/`. Manrope memakai SIL Open Font License melalui Fontsource.
 
+`public/assets/bale-by-btn.png` memakai logo yang disediakan pada brief. Logo tampil di header, footer, dan bank simulasi. Palet antarmuka mengambil aksen merah dan biru dari logo.
+
 [Rencana implementasi dan kriteria penerimaan](docs/CODEX_IMPLEMENTATION_SPEC.md)
 
 [Bukti verifikasi kandidat rilis](docs/RELEASE_HANDOFF.md)
