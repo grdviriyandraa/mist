@@ -93,6 +93,7 @@
 
 .remoteEditor {
   position: absolute;
+  visibility: hidden;
   z-index: 2;
   display: flex;
   align-items: center;

@@ -79,7 +79,7 @@ async function canvasPoint(canvas: Locator, x: number, y: number) {
 
 test("two phones see who is dragging furniture before its position is saved", async ({ browser, baseURL }, testInfo) => {
   test.setTimeout(90_000);
-  const phone = { ...devices["iPhone 13"], baseURL, reducedMotion: "reduce" as const };
+  const phone = { ...devices["iPhone 13"], baseURL, reducedMotion: "no-preference" as const };
   const ownerContext = await browser.newContext(phone);
   const partnerContext = await browser.newContext(phone);
   try {
@@ -122,11 +122,19 @@ test("two phones see who is dragging furniture before its position is saved", as
     const indicatorMs = Date.now() - began;
     await expect(partnerIndicator).toHaveAttribute("data-item-id", rug);
     const firstPosition = await partnerIndicator.getAttribute("style");
+    const motion = await partnerIndicator.evaluateHandle((badge: HTMLElement) => {
+      const positions = new Set<string>();
+      const observer = new MutationObserver(() => positions.add(badge.style.top));
+      observer.observe(badge, { attributes: true, attributeFilter: ["style"] });
+      return { positions, observer };
+    });
     await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [drop] });
     const moved = Date.now();
     await expect(ownerCanvas).toHaveAttribute("data-cursor", "moving");
     await expect(partnerIndicator).not.toHaveAttribute("style", firstPosition ?? "", { timeout: 4500 });
     const previewMs = Date.now() - moved;
+    await expect.poll(() => motion.evaluate(({ positions }) => positions.size)).toBeGreaterThanOrEqual(2);
+    await motion.evaluate(({ observer }) => observer.disconnect());
     await expect(partnerLobby.getByText("Sedang mengedit", { exact: true })).toBeVisible();
     await expect(partnerGame.getByLabel("Kolom", { exact: true })).toHaveValue("3");
     await expect(partnerGame.getByLabel("Baris", { exact: true })).toHaveValue("4");
@@ -147,6 +155,7 @@ test("two phones see who is dragging furniture before its position is saved", as
     await expect(partnerGame.getByLabel("Kolom", { exact: true })).toHaveValue("4");
     await expect(partnerIndicator).toHaveCount(0);
 
+    await owner.emulateMedia({ reducedMotion: "reduce" });
     const partnerTouch = await partnerContext.newCDPSession(partner);
     await partnerTouch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [await canvasPoint(partnerCanvas, 489, 482)] });
     const ownerIndicator = ownerGame.getByRole("status", { name: "Editor jarak jauh" });

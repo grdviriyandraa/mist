@@ -9,7 +9,7 @@ import type {
 const roomStorage = "mist-together-room";
 const acceptedStorage = "mist-together-accepted";
 const endpoint = "/api/collaboration";
-const presenceInterval = 220;
+const presenceInterval = 150;
 const presenceKeepAlive = 4200;
 const previewKeepAlive = 850;
 const projectionInterval = 1700;
@@ -104,10 +104,14 @@ export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { 
       && old.goalProposal?.version === snapshot.goalProposal?.version
       ? { ...snapshot, sharedGoal: old.sharedGoal }
       : snapshot;
+    setStatus("connected");
+    if (current.members.length > 1) setInviteUrl("");
+    if (old?.id === current.id && old.revision === current.revision && old.selfId === current.selfId
+      && old.shareProgress === current.shareProgress && old.sharedGoalEligible === current.sharedGoalEligible
+      && old.sharedGoal?.settledIdr === current.sharedGoal?.settledIdr && old.sharedGoal?.targetIdr === current.sharedGoal?.targetIdr
+      && JSON.stringify(old.members) === JSON.stringify(current.members)) return;
     live.current = current;
     setRoom(current);
-    setStatus("connected");
-    if (snapshot.members.length > 1) setInviteUrl("");
   }, []);
 
   const handleError = useCallback((error: unknown, currentEpoch: number, affectedRoomId?: string) => {
@@ -178,81 +182,134 @@ export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { 
   useEffect(() => {
     if (!roomId) return;
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    let nextSyncAt = 0;
-    let inFlight = false;
-    let failures = 0;
+    let readTimer: ReturnType<typeof setTimeout>;
+    let writeTimer: ReturnType<typeof setTimeout>;
+    let projectionTimer: ReturnType<typeof setTimeout>;
+    let reading = false;
+    let writing = false;
+    let readFailures = 0;
+    let writeFailures = 0;
+    let retryWriteAt = 0;
     let lastWrite = 0;
-    let lastProjection = Date.now();
     let sent: RoomActivity = {};
     const currentEpoch = epoch.current;
     const currentRoomId = roomId;
-
-    const peerIsOnline = () => live.current?.members.some((member) => member.id !== live.current?.selfId && member.online);
+    const active = () => !disposed && currentEpoch === epoch.current;
+    const peerIsOnline = () => {
+      const current = live.current;
+      return current?.members.some((member) => member.id !== current.selfId && member.online);
+    };
     const activityChanged = () => activity.current.avatar !== sent.avatar || activity.current.editing !== sent.editing;
+    const backoff = (attempts: number) => Math.min(3000, 550 * 2 ** attempts);
 
-    function schedule(delay: number) {
-      clearTimeout(timer);
-      nextSyncAt = Date.now() + delay;
-      timer = setTimeout(() => void sync(), delay);
-    }
-
-    function wake() {
-      if (disposed || inFlight || failures || document.hidden || !peerIsOnline()) return;
-      const delay = Math.max(0, presenceInterval - (Date.now() - lastWrite));
-      if (Date.now() + delay < nextSyncAt) schedule(delay);
-    }
-
-    function visibilityChanged() {
-      if (!disposed && !inFlight && !document.hidden) schedule(0);
-    }
-
-    async function sync() {
-      if (disposed || currentEpoch !== epoch.current) return;
-      inFlight = true;
-      const now = Date.now();
-      const desired = activity.current;
-      const writeAge = now - lastWrite;
+    function scheduleWrite() {
+      clearTimeout(writeTimer);
+      if (!active() || writing || document.hidden) return;
       const peerOnline = peerIsOnline();
-      const readProjection = live.current?.sharedGoalEligible && now - lastProjection >= projectionInterval;
-      const writePresence = !readProjection && !document.hidden && writeAge >= presenceInterval && (
-        writeAge >= presenceKeepAlive || peerOnline && (activityChanged() || Boolean(desired.editing && writeAge >= previewKeepAlive))
-      );
+      const period = peerOnline && activityChanged() ? presenceInterval
+        : peerOnline && activity.current.editing ? previewKeepAlive : presenceKeepAlive;
+      const due = Math.max(retryWriteAt, lastWrite + period);
+      writeTimer = setTimeout(() => void writePresence(), Math.max(0, due - Date.now()));
+    }
+
+    async function writePresence() {
+      if (!active() || document.hidden) return;
+      writing = true;
+      const desired = activity.current;
+      lastWrite = Date.now();
       try {
-        if (writePresence) lastWrite = now;
-        const result = writePresence
-          ? await request({ action: "heartbeat", roomId: currentRoomId, ...desired, live: true })
-          : await request(undefined, currentRoomId, !readProjection);
-        if (!disposed && currentEpoch === epoch.current) {
-          if (writePresence) sent = desired;
-          if (readProjection) lastProjection = Date.now();
-          failures = 0;
-          applySnapshot(result.room, currentEpoch, !readProjection);
+        await request({ action: "heartbeat", roomId: currentRoomId, ...desired, live: true });
+        sent = desired;
+        writeFailures = 0;
+        retryWriteAt = 0;
+      } catch (error) {
+        retryWriteAt = Date.now() + backoff(++writeFailures);
+        if (active() && error instanceof ResponseError && error.status === 403) {
+          handleError(error, currentEpoch, currentRoomId);
+        }
+      } finally {
+        writing = false;
+        scheduleWrite();
+      }
+    }
+
+    function readCadence() {
+      if (document.hidden) return 3000;
+      if (readFailures) return backoff(readFailures);
+      if (!peerIsOnline()) return 850;
+      const editing = activity.current.editing || live.current?.members.some((member) => member.editing);
+      return editing ? 115 : 320;
+    }
+
+    async function readSnapshot() {
+      if (!active() || reading) return;
+      reading = true;
+      const start = Date.now();
+      try {
+        const result = await request(undefined, currentRoomId, true);
+        if (active()) {
+          readFailures = 0;
+          applySnapshot(result.room, currentEpoch, true);
           setNotice((previous) => previous === "unavailable" ? undefined : previous);
+          scheduleWrite();
         }
       } catch (error) {
-        failures++;
-        if (!disposed) handleError(error, currentEpoch, currentRoomId);
+        readFailures++;
+        if (active()) handleError(error, currentEpoch, currentRoomId);
       } finally {
-        inFlight = false;
-        if (!disposed && currentEpoch === epoch.current) {
-          const editing = activity.current.editing || live.current?.members.some((member) => member.editing);
-          const delay = document.hidden ? 3000
-            : failures ? Math.min(3000, 550 * 2 ** failures)
-            : !peerIsOnline() ? 850
-            : activityChanged() ? Math.max(0, presenceInterval - (Date.now() - lastWrite))
-            : editing ? 245 : 350;
-          schedule(delay);
+        reading = false;
+        if (active()) {
+          const delay = readFailures ? readCadence() : Math.max(20, readCadence() - (Date.now() - start));
+          readTimer = setTimeout(() => void readSnapshot(), delay);
         }
       }
     }
 
-    wakeSync.current = wake;
+    async function refreshProjection() {
+      if (!active()) return;
+      try {
+        if (document.hidden || !live.current?.sharedGoalEligible) return;
+        const { room: projected } = await request(undefined, currentRoomId);
+        const current = live.current;
+        if (!active() || !projected || !current || current.id !== projected.id) return;
+        const stillEligible = projected.sharedGoalEligible && current.sharedGoalEligible
+          && projected.goalProposal?.version === current.goalProposal?.version;
+        if (!stillEligible && projected.revision < current.revision) return;
+        const sharedGoal = stillEligible ? projected.sharedGoal : undefined;
+        if (current.sharedGoal?.settledIdr === sharedGoal?.settledIdr
+          && current.sharedGoal?.targetIdr === sharedGoal?.targetIdr) return;
+        // Slow finance reads never replace a newer room or drag snapshot.
+        const merged = { ...current, sharedGoal };
+        live.current = merged;
+        setRoom(merged);
+      } catch (error) {
+        if (active() && error instanceof ResponseError && error.status === 403) {
+          handleError(error, currentEpoch, currentRoomId);
+        }
+      } finally {
+        if (active()) projectionTimer = setTimeout(() => void refreshProjection(), projectionInterval);
+      }
+    }
+
+    function visibilityChanged() {
+      if (!active()) return;
+      scheduleWrite();
+      if (!document.hidden && !reading) {
+        clearTimeout(readTimer);
+        void readSnapshot();
+      }
+    }
+
+    wakeSync.current = scheduleWrite;
     document.addEventListener("visibilitychange", visibilityChanged);
-    void sync();
+    void readSnapshot();
+    scheduleWrite();
+    projectionTimer = setTimeout(() => void refreshProjection(), projectionInterval);
     return () => {
       disposed = true;
-      clearTimeout(timer);
+      clearTimeout(readTimer);
+      clearTimeout(writeTimer);
+      clearTimeout(projectionTimer);
       wakeSync.current = undefined;
       document.removeEventListener("visibilitychange", visibilityChanged);
     };

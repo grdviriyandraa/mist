@@ -45,6 +45,8 @@ type Change = { before?: RoomItem; after?: RoomItem };
 type VersionedItem = RoomItem & { version?: number };
 type CatalogPiece = Pick<RoomItem, "kind" | "rotation">;
 type Drag = { pointerId: number; point: Tile; item?: RoomItem; pan: boolean; shifted?: boolean; rotation?: Rotation };
+type RemoteDragMotion = { itemId: string; from: Tile; target: Tile; shown: Tile; startedAt: number };
+const remoteDragDuration = 100;
 const furnitureKinds = Object.keys(furniture) as FurnitureKind[];
 const transparentDragPixel = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
@@ -113,6 +115,19 @@ function editPreview(item: RoomItem, offset?: Tile): FurnitureEditPreview {
   return { itemId: item.id, x: bound(at.x, roomSizes.x), y: bound(at.y, roomSizes.y), rotation: item.rotation };
 }
 
+function positionEditorBadge(badge: HTMLDivElement, item: RoomItem, zoom: number, shift: Tile) {
+  const { width, depth } = footprint(item);
+  const anchor = roomTilePoint({ x: item.x + width / 2, y: item.y + depth / 2 });
+  const left = 50 + ((anchor.x - sceneWidth / 2) * zoom + shift.x) / sceneWidth * 100;
+  const itemTop = anchor.y - (item.kind === "rug" ? 15 : 57);
+  const top = 50 + ((itemTop - sceneHeight / 2) * zoom + shift.y) / sceneHeight * 100;
+  const nextLeft = `clamp(68px, ${Number(left.toFixed(3))}%, calc(100% - 68px))`;
+  const nextTop = `clamp(79px, ${Number(top.toFixed(3))}%, calc(100% - 25px))`;
+  if (badge.style.left !== nextLeft) badge.style.left = nextLeft;
+  if (badge.style.top !== nextTop) badge.style.top = nextTop;
+  if (badge.style.visibility !== "visible") badge.style.visibility = "visible";
+}
+
 function newFurnitureId() {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   return "item-" + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -136,6 +151,8 @@ function Experience({
   const nativeDragImage = useRef<HTMLImageElement>(null);
   const framePlayer = useRef<Tile | undefined>(undefined);
   const stepClock = useRef<{ destination: Tile; from: Tile; started: number } | undefined>(undefined);
+  const remoteMotion = useRef(new Map<string, RemoteDragMotion>());
+  const editorBadges = useRef(new Map<string, HTMLDivElement>());
   const speakerHeading = useRef<HTMLHeadingElement>(null);
   const replyHeading = useRef<HTMLHeadingElement>(null);
   const returnChoice = useRef<HTMLButtonElement>(null);
@@ -186,7 +203,6 @@ function Experience({
     const nearest = { ...item, x: Math.round(item.x), y: Math.round(item.y) };
     return [{ memberId, label, item, ghost: { item, valid: validPlacement(nearest, items), sourceId: source.id } }];
   }), [items, remoteEdits]);
-  const remoteGhosts = useMemo(() => remoteEditing.map(({ ghost }) => ghost), [remoteEditing]);
   const place = dialogue?.place;
   const choice = dialogue?.choice;
   const selection = items.find(({ id }) => id === selected);
@@ -308,6 +324,21 @@ function Experience({
     const step = stepClock.current;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const duration = reduced ? 40 : 142;
+    const motion = remoteMotion.current;
+    const drawRemote = remoteEditing.map(({ memberId, ghost: preview }) => {
+      const { id: itemId, x, y } = preview.item;
+      const target = { x, y };
+      const previous = motion.get(memberId);
+      const from = !reduced && previous?.itemId === itemId ? previous.shown : target;
+      const movement = !reduced && previous?.itemId === itemId && sameTile(previous.target, target)
+        ? previous
+        : { itemId, from, target, shown: from, startedAt: start };
+      motion.set(memberId, movement);
+      return { memberId, movement, preview };
+    });
+    for (const memberId of motion.keys()) {
+      if (!remoteEditing.some((editor) => editor.memberId === memberId)) motion.delete(memberId);
+    }
     let frame = 0;
     function render(current: number) {
       const phase = step ? Math.min(1, (current - step.started) / duration) : 1;
@@ -316,12 +347,28 @@ function Experience({
         y: step.from.y + (step.destination.y - step.from.y) * phase,
       } : player;
       framePlayer.current = position;
+      let previewsMoving = false;
+      const remoteGhosts = drawRemote.map(({ memberId, movement, preview }) => {
+        if (reduced || sameTile(movement.from, movement.target)) movement.shown = movement.target;
+        else {
+          const progress = Math.min(1, Math.max(0, (current - movement.startedAt) / remoteDragDuration));
+          const eased = progress * (2 - progress);
+          movement.shown = {
+            x: movement.from.x + (movement.target.x - movement.from.x) * eased,
+            y: movement.from.y + (movement.target.y - movement.from.y) * eased,
+          };
+          if (progress < 1) previewsMoving = true;
+        }
+        const item = { ...preview.item, x: movement.shown.x, y: movement.shown.y };
+        const badge = editorBadges.current.get(memberId);
+        if (badge) positionEditorBadge(badge, item, zoom, shift);
+        return { ...preview, item };
+      });
       drawScene(ctx!, {
         mode, zoom, shift, player: { ...position, avatar, emote, label: playerLabel }, direction: face,
         moving: Boolean(end) && !reduced, cadence: current / 35, route, items, selected, ghost, remote: remotePlayers, remoteGhosts,
         progress: sceneProgress, template, windowView, gesture, gestureMotion: reduced ? 0 : (current - start) / 60,
       });
-      if (end && phase < 1 || !end && emote && !reduced && current - start < 850) frame = requestAnimationFrame(render);
       if (end && phase === 1) {
         setPlayer(end);
         setDirection(face);
@@ -331,10 +378,13 @@ function Experience({
           setDestination(undefined);
         }
       }
+      if (end ? phase < 1 : previewsMoving || (emote && !reduced && current - start < 850)) {
+        frame = requestAnimationFrame(render);
+      }
     }
     frame = requestAnimationFrame(render);
     return () => cancelAnimationFrame(frame);
-  }, [avatar, destination, direction, emote, gesture, ghost, items, mode, player, playerLabel, remoteGhosts, remotePlayers, route, sceneProgress, selected, shift, showDialogue, template, windowView, zoom]);
+  }, [avatar, destination, direction, emote, gesture, ghost, items, mode, player, playerLabel, remoteEditing, remotePlayers, route, sceneProgress, selected, shift, showDialogue, template, windowView, zoom]);
 
   function playGesture(next: Gesture) {
     setGesture(next);
@@ -665,21 +715,17 @@ function Experience({
               placeItem(piece, unproject(mode, logicalPoint(e.clientX, e.clientY), zoom, shift));
             }}
           />
-          {mode === "room" && remoteEditing.map(({ memberId, label, item }) => {
-            const { width, depth } = footprint(item);
-            const anchor = roomTilePoint({ x: item.x + width / 2, y: item.y + depth / 2 });
-            const left = 50 + ((anchor.x - sceneWidth / 2) * zoom + shift.x) / sceneWidth * 100;
-            const itemTop = anchor.y - (item.kind === "rug" ? 15 : 57);
-            const top = 50 + ((itemTop - sceneHeight / 2) * zoom + shift.y) / sceneHeight * 100;
-            return (
-              <div key={memberId} className={styles.remoteEditor} role="status"
-                aria-label={t("Editor jarak jauh", "Remote editor")} data-item-id={item.id}
-                style={{ left: `clamp(68px, ${left}%, calc(100% - 68px))`, top: `clamp(79px, ${top}%, calc(100% - 25px))` }}>
-                <UserRound size={14} aria-hidden="true" />
-                <span>{label}</span>
-              </div>
-            );
-          })}
+          {mode === "room" && remoteEditing.map(({ memberId, label, item }) => (
+            <div key={memberId} className={styles.remoteEditor} role="status"
+              aria-label={t("Editor jarak jauh", "Remote editor")} data-item-id={item.id}
+              ref={(badge) => {
+                if (badge) editorBadges.current.set(memberId, badge);
+                else editorBadges.current.delete(memberId);
+              }}>
+              <UserRound size={14} aria-hidden="true" />
+              <span>{label}</span>
+            </div>
+          ))}
           <div className={styles.zoom} aria-label={t("Kamera", "Camera")}>
             <button type="button" title={t("Perkecil", "Zoom out")} aria-label={t("Perkecil", "Zoom out")} onClick={() => setZoom((z) => Math.max(.65, z - .2))}><Minus size={17} /></button>
             <button type="button" title={t("Perbesar", "Zoom in")} aria-label={t("Perbesar", "Zoom in")} onClick={() => setZoom((z) => Math.min(2.2, z + .2))}><Plus size={17} /></button>
