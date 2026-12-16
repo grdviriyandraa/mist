@@ -90,7 +90,7 @@ export function RoomExperience({ language, persona, progress, inviteToken, onOpe
         playerLabel={self?.name}
         onInitialRoomItems={setLocalFurniture}
         onRoomItemsChange={setLocalFurniture}
-        onSharedEdit={room ? (items) => collaboration.saveFurniture(items, room.furniture) : undefined}
+        onSharedEdit={room ? (items, expected) => collaboration.saveFurniture(items, room.furniture, expected) : undefined}
         editorState={editorState}
         onPresence={room ? collaboration.publishPresence : undefined}
         onEditPreview={room ? collaboration.publishEditing : undefined}

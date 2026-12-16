@@ -90,6 +90,13 @@ describe("private collaboration room", () => {
     await command(owner.cookie, moveSofa, undefined);
     await expect(command(partner.cookie, { ...moveSofa, operationId: "stale" }, undefined))
       .rejects.toMatchObject({ code: "conflict" });
+    const moved = state.furniture.find(({ id }) => id === sofa.id)!;
+    await command(owner.cookie, { action: "edit", roomId, operationId: "move-back", changes: [
+      { kind: "put", version: moved.version, object: sofa },
+    ] }, undefined);
+    await expect(command(partner.cookie, { ...moveSofa, operationId: "stale-after-return" }, undefined))
+      .rejects.toMatchObject({ code: "conflict" });
+    expect((await readRoom(partner.cookie, roomId)).room.furniture.find(({ id }) => id === sofa.id)?.y).toBe(sofa.y);
   });
 
   test("keeps editable furniture drafts private and separate from the confirmed room", async () => {

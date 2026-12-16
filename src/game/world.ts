@@ -45,6 +45,7 @@ export type GamePresence = Tile & {
 };
 
 export type FurnitureEditPreview = Tile & { itemId: string; rotation: Rotation };
+export type FurnitureEditExpectation = { itemId: string; version: number };
 export type RemoteFurnitureEdit = { memberId: string; label: string; preview: FurnitureEditPreview };
 
 export const swatches = ["#a9a4e2", "#e6a57e", "#62a274", "#82b9c9", "#ebc176", "#bd8157"];

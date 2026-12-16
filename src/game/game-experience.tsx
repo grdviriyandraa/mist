@@ -6,7 +6,7 @@ import Image from "next/image";
 import {
   avatarColors, cityBlocked, citySizes, containsTile, findPath, footprint, furniture, landmarks, normalizeRoomItems,
   roomEntrance, roomSizes, sameTile, scenarios, stationEntrance, swatches, templates, validPlacement,
-  type FurnitureEditPreview, type FurnitureKind, type GamePresence, type Landmark, type Language, type RemoteFurnitureEdit,
+  type FurnitureEditExpectation, type FurnitureEditPreview, type FurnitureKind, type GamePresence, type Landmark, type Language, type RemoteFurnitureEdit,
   type RoomItem, type RoomTemplate, type Rotation, type Scenario, type Tile,
 } from "./world";
 import {
@@ -16,7 +16,7 @@ import {
 import { conversations, dialogueActions, dialogueDestination, type DialogueChoice } from "./npc-dialogue";
 import styles from "./game.module.css";
 
-export type { FurnitureEditPreview, GamePresence, RemoteFurnitureEdit, RoomItem, RoomTemplate, Scenario } from "./world";
+export type { FurnitureEditExpectation, FurnitureEditPreview, GamePresence, RemoteFurnitureEdit, RoomItem, RoomTemplate, Scenario } from "./world";
 
 type Props = {
   mode: ViewMode;
@@ -30,7 +30,7 @@ type Props = {
   storageKey?: string;
   roomItems?: VersionedItem[];
   onRoomItemsChange?: (items: RoomItem[]) => void;
-  onSharedEdit?: (items: RoomItem[]) => Promise<{ ok: true; furniture: VersionedItem[] } | { ok: false }>;
+  onSharedEdit?: (items: RoomItem[], expected?: FurnitureEditExpectation) => Promise<SharedEditResult>;
   editorState?: "loading" | "offline";
   onInitialRoomItems?: (items: RoomItem[]) => void;
   onPresence?: (presence: GamePresence) => void;
@@ -43,8 +43,18 @@ type Props = {
 
 type Change = { before?: RoomItem; after?: RoomItem };
 type VersionedItem = RoomItem & { version?: number };
+type SharedEditResult = { ok: true; furniture: VersionedItem[] } | { ok: false };
 type CatalogPiece = Pick<RoomItem, "kind" | "rotation">;
-type Drag = { pointerId: number; point: Tile; item?: RoomItem; pan: boolean; shifted?: boolean; rotation?: Rotation };
+type DragCancel = "offline" | "conflict";
+type Drag = {
+  pointerId: number;
+  point: Tile;
+  item?: RoomItem;
+  expected?: FurnitureEditExpectation;
+  pan: boolean;
+  shifted?: boolean;
+  rotation?: Rotation;
+};
 type RemoteDragMotion = { itemId: string; from: Tile; target: Tile; shown: Tile; startedAt: number };
 const remoteDragDuration = 100;
 const furnitureKinds = Object.keys(furniture) as FurnitureKind[];
@@ -97,6 +107,23 @@ function itemRecord(items: RoomItem[], change: Change, forward: boolean) {
   if (!equalItem(old, live) || (next && !validPlacement(next, items))) return undefined;
   return items.filter((item) => item.id !== id).concat(next ? [next] : []);
 }
+
+function dragCancellation(held: Drag, roomItems: VersionedItem[] | undefined, editorState: Props["editorState"]): DragCancel | undefined {
+  if (editorState || (held.expected && !navigator.onLine)) return "offline";
+  const expected = held.expected;
+  if (expected && roomItems?.find(({ id }) => id === expected.itemId)?.version !== expected.version) return "conflict";
+}
+
+const dragCanceled = {
+  conflict: {
+    id: "Furnitur ini sudah diubah anggota lain. Seret lagi dari posisi terbaru.",
+    en: "A partner changed this furniture. Drag it again from its latest position.",
+  },
+  offline: {
+    id: "Koneksi ruang terputus. Seretan furnitur dibatalkan.",
+    en: "The room connection was lost. The furniture drag was canceled.",
+  },
+};
 
 function draggedPlacement(item: RoomItem, origin: Tile, pointer: Tile, zoom: number) {
   const original = roomTilePoint(item);
@@ -175,6 +202,7 @@ function Experience({
   const [ready, setReady] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [catalog, setCatalog] = useState<CatalogPiece>();
+  const [heldItemId, setHeldItemId] = useState<string>();
   const [cell, setCell] = useState<Tile>({ x: 5, y: 5 });
   const [history, setHistory] = useState<Change[]>([]);
   const [redo, setRedo] = useState<Change[]>([]);
@@ -197,12 +225,13 @@ function Experience({
   const publishedPreview = useRef<FurnitureEditPreview | null>(null);
   const items = roomItems ?? localItems;
   const remoteEditing = useMemo(() => remoteEdits.flatMap(({ memberId, label, preview }) => {
+    if (preview.itemId === heldItemId) return [];
     const source = items.find(({ id }) => id === preview.itemId);
     if (!source) return [];
     const item = { ...source, x: preview.x, y: preview.y, rotation: preview.rotation };
     const nearest = { ...item, x: Math.round(item.x), y: Math.round(item.y) };
     return [{ memberId, label, item, ghost: { item, valid: validPlacement(nearest, items), sourceId: source.id } }];
-  }), [items, remoteEdits]);
+  }), [heldItemId, items, remoteEdits]);
   const place = dialogue?.place;
   const choice = dialogue?.choice;
   const selection = items.find(({ id }) => id === selected);
@@ -276,6 +305,32 @@ function Experience({
     publishedPreview.current = preview;
     publish(preview);
   }, []);
+
+  const clearDrag = useCallback(() => {
+    drag.current = undefined;
+    setHeldItemId(undefined);
+    setGhost(undefined);
+    publishPreview(null);
+  }, [publishPreview]);
+
+  useEffect(() => {
+    if (!roomItems) return;
+    const abortDrag = () => {
+      const held = drag.current;
+      if (!held?.item) return;
+      const reason = dragCancellation(held, roomItems, editorState);
+      if (!reason) return;
+      clearDrag();
+      setNotice(dragCanceled[reason][language]);
+    };
+    let disposed = false;
+    queueMicrotask(() => { if (!disposed) abortDrag(); });
+    window.addEventListener("offline", abortDrag);
+    return () => {
+      disposed = true;
+      window.removeEventListener("offline", abortDrag);
+    };
+  }, [clearDrag, editorState, language, roomItems]);
 
   useEffect(() => {
     if (!onEditPreview) return;
@@ -413,7 +468,7 @@ function Experience({
     setRoute(path);
   }
 
-  function storeEdit(next: RoomItem[], id: string, accepted: (persisted: boolean) => void) {
+  function storeEdit(next: RoomItem[], id: string, accepted: (persisted: boolean) => void, expected?: FurnitureEditExpectation) {
     if (!onSharedEdit) {
       let persisted = true;
       try { localStorage.setItem(layoutStorage, JSON.stringify(next)); }
@@ -427,7 +482,7 @@ function Experience({
     setSaving(true);
     void (async () => {
       try {
-        const result = await onSharedEdit(next);
+        const result = await onSharedEdit(next, expected);
         if (result.ok) {
           authoredVersions.current.set(id, result.furniture.find((item) => item.id === id)?.version);
           accepted(true);
@@ -447,7 +502,7 @@ function Experience({
     return item.kind !== "rug" && containsTile(item, player);
   }
 
-  function commit(change: Change, accepted?: () => void) {
+  function commit(change: Change, accepted?: () => void, expected?: FurnitureEditExpectation) {
     if (editorBlocked || pendingEdit.current) return;
     if (change.after && occupiesPlayer(change.after)) {
       setNotice(t("Pindahkan avatar sebelum meletakkan furnitur di sini.", "Move your avatar before placing furniture here."));
@@ -465,7 +520,7 @@ function Experience({
       setRedo([]);
       setNotice(persisted ? t("Tata letak disimpan.", "Layout saved.") : t("Perubahan tersedia selama halaman terbuka.", "The edit is available while this page is open."));
       accepted?.();
-    });
+    }, expected);
   }
 
   function replay(forward: boolean) {
@@ -554,9 +609,7 @@ function Experience({
     if (key === "Escape" && mode === "room") {
       setCatalog(undefined);
       if (!drag.current?.item) setSelected(undefined);
-      setGhost(undefined);
-      drag.current = undefined;
-      publishPreview(null);
+      clearDrag();
       setNotice("");
       return;
     }
@@ -595,9 +648,12 @@ function Experience({
     if (item) {
       setSelected(item.id);
       setCell(item);
+      setHeldItemId(item.id);
       if (onEditPreview) publishPreview(editPreview(item));
     }
-    drag.current = { pointerId: e.pointerId, point, pan, item };
+    const version = item && roomItems?.find(({ id }) => id === item.id)?.version;
+    const expected = item && version !== undefined ? { itemId: item.id, version } : undefined;
+    drag.current = { pointerId: e.pointerId, point, pan, item, expected };
     e.currentTarget.setPointerCapture(e.pointerId);
   }
 
@@ -643,9 +699,12 @@ function Experience({
     if (held?.pointerId !== e.pointerId) return;
     const point = logicalPoint(e.clientX, e.clientY);
     const at = unproject(mode, point, zoom, shift);
-    drag.current = undefined;
-    setGhost(undefined);
-    publishPreview(null);
+    const reason = held.item && dragCancellation(held, roomItems, editorState);
+    clearDrag();
+    if (reason) {
+      setNotice(dragCanceled[reason][language]);
+      return;
+    }
     if (held.pan) return;
     if (mode === "city") {
       const target = getLandmarkAt(point, zoom, shift) ?? landmarks.find((landmark) => sameTile(landmark, at));
@@ -658,16 +717,14 @@ function Experience({
       if (held.shifted) {
         const { item } = draggedPlacement(held.item, held.point, point, zoom);
         const next = { ...item, rotation: held.rotation ?? item.rotation };
-        if (!equalItem(held.item, next)) commit({ before: held.item, after: next }, () => setCell(next));
+        if (!equalItem(held.item, next)) commit({ before: held.item, after: next }, () => setCell(next), held.expected);
       }
     } else if (at.x >= 0 && at.y >= 0 && at.x < roomSizes.x && at.y < roomSizes.y) setCell(at);
   }
 
   function cancelPointer(e: PointerEvent<HTMLCanvasElement>) {
     if (drag.current?.pointerId !== e.pointerId) return;
-    drag.current = undefined;
-    setGhost(undefined);
-    publishPreview(null);
+    clearDrag();
   }
 
   function saveScenario() {

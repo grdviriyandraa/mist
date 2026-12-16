@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { roomDepth, roomWidth, type GamePresence, type Language, type RoomItem, type RoomTemplate } from "../../game/world";
+import { roomDepth, roomWidth, type FurnitureEditExpectation, type GamePresence, type Language, type RoomItem, type RoomTemplate } from "../../game/world";
 import type {
   FurnitureChange, FurnitureEditPresence, FurnitureEditPreview, RoomCommand, RoomResponse, RoomSnapshot, SharedFurniture,
 } from "./contracts";
@@ -383,10 +383,13 @@ export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { 
     wakeSync.current?.();
   }, []);
 
-  const saveFurniture = useCallback(async (next: RoomItem[], base?: SharedFurniture[]): Promise<FurnitureSaveResult> => {
+  const saveFurniture = useCallback(async (next: RoomItem[], base?: SharedFurniture[], expected?: FurnitureEditExpectation): Promise<FurnitureSaveResult> => {
     const current = live.current;
     if (!current) return { ok: false };
-    const changes = difference(base ?? current.furniture, next);
+    const changes = difference(base ?? current.furniture, next).map((change) => {
+      const itemId = change.kind === "put" ? change.object.id : change.objectId;
+      return itemId === expected?.itemId ? { ...change, version: expected.version } : change;
+    });
     let saved: RoomSnapshot | undefined = current;
     if (changes.length && !await submit({ action: "edit", roomId: current.id, operationId: operationId(), changes }, (room) => { saved = room; })) {
       return { ok: false };

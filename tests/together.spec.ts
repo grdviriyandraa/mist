@@ -1,4 +1,4 @@
-import { devices, expect, test, type APIRequestContext, type BrowserContext, type Locator } from "@playwright/test";
+import { devices, expect, test, type APIRequestContext, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import type { RoomSnapshot } from "../src/features/collaboration/contracts";
 
 test("Together Mode has an entry directly above the mobile studio editor", async ({ page }) => {
@@ -76,6 +76,119 @@ async function canvasPoint(canvas: Locator, x: number, y: number) {
     y: Math.round(bounds.y + bounds.height * y / 670),
   };
 }
+
+async function mobileEditor(page: Page) {
+  const game = page.getByRole("region", { name: "Pembangun kamar" });
+  const canvas = game.locator("canvas");
+  const indicator = game.getByRole("status", { name: "Editor jarak jauh" });
+  const items = game.getByRole("combobox", { name: "Objek di kamar" });
+  await expect(game.getByText("Ruang bersama", { exact: true })).toBeVisible();
+  const session = await page.context().newCDPSession(page);
+  return {
+    game, canvas, indicator,
+    async drag(type: "touchStart" | "touchMove", x: number, y: number) {
+      await session.send("Input.dispatchTouchEvent", { type, touchPoints: [await canvasPoint(canvas, x, y)] });
+    },
+    async release() {
+      await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    },
+    async position(id: string) {
+      await items.selectOption("");
+      await items.selectOption(id);
+      return Promise.all([
+        game.getByLabel("Kolom", { exact: true }).inputValue(),
+        game.getByLabel("Baris", { exact: true }).inputValue(),
+      ]);
+    },
+  };
+}
+
+test("two phones converge on concurrent drags and recover after a disconnect", async ({ browser, baseURL }) => {
+  test.setTimeout(100_000);
+  const phone = { ...devices["iPhone 13"], baseURL, reducedMotion: "reduce" as const };
+  const ownerContext = await browser.newContext(phone);
+  const partnerContext = await browser.newContext(phone);
+  try {
+    await Promise.all([openShareablePreview(ownerContext, baseURL), openShareablePreview(partnerContext, baseURL)]);
+    const ownerPage = await ownerContext.newPage();
+    await ownerPage.goto("/lab/build/workspace");
+    await expect(ownerPage.getByText("Ruang pribadi", { exact: true })).toBeVisible();
+    await ownerPage.getByRole("button", { name: "Buka Together Mode" }).tap();
+    const lobby = ownerPage.getByRole("region", { name: "Together Mode" });
+    await lobby.getByRole("button", { name: "Buat ruang privat" }).tap();
+    await lobby.getByRole("button", { name: "Buat tautan undangan" }).tap();
+    const invite = await lobby.getByRole("textbox", { name: "Buat tautan undangan" }).inputValue();
+    const roomId = await ownerPage.evaluate(() => localStorage.getItem("mist-together-room"));
+    if (!roomId) throw new Error("The shared room was not created.");
+    const partnerPage = await partnerContext.newPage();
+    await partnerPage.goto(invite);
+    await partnerPage.getByRole("button", { name: "Terima undangan" }).tap();
+    await expect(lobby.getByText("Naya", { exact: true })).toBeVisible();
+
+    const [owner, partner] = await Promise.all([mobileEditor(ownerPage), mobileEditor(partnerPage)]);
+    const rug = "f-rug-3-4";
+    const sofa = "f-sofa-2-2";
+    const checkBoth = async (id: string, x: number, y: number) => {
+      for (const editor of [owner, partner]) {
+        await expect.poll(() => editor.position(id)).toEqual([String(x), String(y)]);
+      }
+    };
+
+    await test.step("different objects can be moved at the same time", async () => {
+      await Promise.all([owner.drag("touchStart", 489, 436), partner.drag("touchStart", 551, 299)]);
+      await Promise.all([owner.drag("touchMove", 489, 482), partner.drag("touchMove", 551, 345)]);
+      await expect(owner.indicator).toHaveAttribute("data-item-id", sofa);
+      await expect(partner.indicator).toHaveAttribute("data-item-id", rug);
+      await Promise.all([owner.release(), partner.release()]);
+      await checkBoth(rug, 4, 5);
+      await checkBoth(sofa, 3, 3);
+    });
+
+    await test.step("a later drop on the same object cannot overwrite the first commit", async () => {
+      await Promise.all([owner.drag("touchStart", 489, 482), partner.drag("touchStart", 489, 482)]);
+      await Promise.all([owner.drag("touchMove", 489, 436), partner.drag("touchMove", 489, 528)]);
+      await expect(owner.canvas).toHaveAttribute("data-cursor", "moving");
+      await expect(partner.canvas).toHaveAttribute("data-cursor", "moving");
+      await expect(owner.indicator).toHaveCount(0);
+      await expect(partner.indicator).toHaveCount(0);
+      await owner.release();
+      await expect.poll(async () => (await roomState(ownerPage.request, roomId)).furniture.find(({ id }) => id === rug)?.y).toBe(4);
+      await partner.release();
+      await checkBoth(rug, 3, 4);
+      await expect(owner.indicator).toHaveCount(0);
+      await expect(partner.indicator).toHaveCount(0);
+    });
+
+    await test.step("an interrupted drag clears and the reconnecting phone catches up", async () => {
+      await partner.drag("touchStart", 489, 436);
+      await partner.drag("touchMove", 489, 482);
+      await expect(owner.indicator).toHaveAttribute("data-item-id", rug);
+      await partnerContext.setOffline(true);
+      await expect(partner.game.getByText("Koneksi ruang terputus", { exact: true })).toBeVisible();
+      await expect(partner.canvas).not.toHaveAttribute("data-cursor", "moving");
+      await expect(owner.indicator).toHaveCount(0, { timeout: 6000 });
+      await owner.drag("touchStart", 551, 345);
+      await owner.drag("touchMove", 551, 299);
+      await owner.release();
+      await expect.poll(() => owner.position(sofa)).toEqual(["2", "2"]);
+      await partnerContext.setOffline(false);
+      await expect(partner.game.getByText("Ruang bersama", { exact: true })).toBeVisible();
+      await partner.release();
+      await checkBoth(sofa, 2, 2);
+      await checkBoth(rug, 3, 4);
+      await partner.drag("touchStart", 489, 436);
+      await partner.drag("touchMove", 489, 482);
+      await partner.release();
+      await checkBoth(rug, 4, 5);
+      const [ownerState, partnerState] = await Promise.all([
+        roomState(ownerPage.request, roomId), roomState(partnerPage.request, roomId),
+      ]);
+      expect(ownerState.furniture).toEqual(partnerState.furniture);
+    });
+  } finally {
+    await Promise.all([ownerContext.close(), partnerContext.close()]);
+  }
+});
 
 test("two phones see who is dragging furniture before its position is saved", async ({ browser, baseURL }, testInfo) => {
   test.setTimeout(90_000);
