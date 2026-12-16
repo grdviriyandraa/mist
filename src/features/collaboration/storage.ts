@@ -2,14 +2,15 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Pool } from "pg";
-import type { AvatarPresence, GoalProposal, RoomMember, RoomMessage, SharedFurniture } from "./contracts";
+import type { AvatarPresence, FurnitureEditPresence, GoalProposal, RoomMember, RoomMessage, SharedFurniture } from "./contracts";
 import type { RoomTemplate } from "../../game/world";
 
-export type StoredMember = Omit<RoomMember, "online"> & {
+export type StoredMember = Omit<RoomMember, "online" | "editing"> & {
   seenAt: number;
   shared?: boolean;
   financeId?: string;
   avatar?: AvatarPresence;
+  editing?: { presence: FurnitureEditPresence; expiresAt: number };
 };
 
 type Invite = { hash: string; expiresAt: number };

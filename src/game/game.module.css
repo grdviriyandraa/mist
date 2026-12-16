@@ -91,6 +91,36 @@
   cursor: grabbing;
 }
 
+.remoteEditor {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(132px, calc(100% - 14px));
+  padding: 4px 8px;
+  border: 1px solid #fff;
+  border-radius: 999px;
+  background: var(--game-primary);
+  color: #fff;
+  box-shadow: 0 2px 6px #11294755;
+  font-size: .75rem;
+  font-weight: 750;
+  line-height: 1.2;
+  pointer-events: none;
+  transform: translate(-50%, -103%);
+}
+
+.remoteEditor svg {
+  flex: none;
+}
+
+.remoteEditor span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .room .canvas:not(.pan) { cursor: default; }
 .room .canvas[data-cursor="grab"] { cursor: grab; }
 .room .canvas[data-cursor="moving"] { cursor: grabbing; }

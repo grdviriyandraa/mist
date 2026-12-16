@@ -42,6 +42,10 @@ export function RoomExperience({ language, persona, progress, inviteToken, onOpe
   const remotePlayers = useMemo(() => room?.members
     .filter((member) => member.id !== room.selfId && member.online && member.avatar)
     .flatMap((member) => member.avatar ? [{ ...member.avatar, label: member.name }] : []), [room]);
+  const remoteEdits = useMemo(() => room?.members.flatMap((member) =>
+    member.id !== room.selfId && member.online && member.editing
+      ? [{ memberId: member.id, label: member.name, preview: member.editing }]
+      : []), [room]);
   const t = (pair: readonly [string, string]) => translate(language, pair);
   const lobbyFirst = Boolean(inviteToken || showTogether);
   const lobby = <details id="together" className="room-together" ref={togetherPanel} open={lobbyFirst || room ? true : undefined}>
@@ -82,12 +86,14 @@ export function RoomExperience({ language, persona, progress, inviteToken, onOpe
         template={roomTemplate}
         roomItems={room?.furniture}
         remotePlayers={remotePlayers}
+        remoteEdits={collaboration.status === "connected" ? remoteEdits : undefined}
         playerLabel={self?.name}
         onInitialRoomItems={setLocalFurniture}
         onRoomItemsChange={setLocalFurniture}
         onSharedEdit={room ? (items) => collaboration.saveFurniture(items, room.furniture) : undefined}
         editorState={editorState}
         onPresence={room ? collaboration.publishPresence : undefined}
+        onEditPreview={room ? collaboration.publishEditing : undefined}
       />
     </div>
     {!lobbyFirst && lobby}

@@ -92,6 +92,40 @@ describe("private collaboration room", () => {
       .rejects.toMatchObject({ code: "conflict" });
   });
 
+  test("keeps editable furniture drafts private and separate from the confirmed room", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { owner, partner, roomId } = await createPair();
+      const original = partner.response.room!.furniture;
+      const sofa = original.find(({ kind }) => kind === "sofa")!;
+      const preview = { itemId: sofa.id, x: 4.45, y: 3.1, rotation: 1 };
+      const heartbeat = { action: "heartbeat", roomId, editing: { ...preview, version: sofa.version } };
+      await expect(command(undefined, heartbeat, undefined)).rejects.toMatchObject({ code: "access" });
+      await command(owner.cookie, heartbeat, undefined);
+      const partnerRoom = () => readRoom(partner.cookie, roomId).then(({ room }) => room);
+      const ownerDraft = async () => (await partnerRoom()).members.find((member) => member.id === owner.response.room!.selfId)?.editing;
+      expect(await ownerDraft()).toEqual(preview);
+      expect((await partnerRoom()).furniture).toEqual(original);
+
+      await command(owner.cookie, { ...heartbeat, editing: null }, undefined);
+      expect(await ownerDraft()).toBeUndefined();
+      await command(owner.cookie, heartbeat, undefined);
+      vi.setSystemTime(Date.now() + 2500);
+      expect(await ownerDraft()).toBeUndefined();
+
+      await command(owner.cookie, heartbeat, undefined);
+      await command(partner.cookie, { action: "edit", roomId, operationId: "move-sofa", changes: [
+        { kind: "put", version: sofa.version, object: { ...sofa, y: 3 } },
+      ] }, undefined);
+      expect(await ownerDraft()).toBeUndefined();
+      await command(owner.cookie, heartbeat, undefined);
+      expect(await ownerDraft()).toBeUndefined();
+      expect((await partnerRoom()).furniture.find(({ id }) => id === sofa.id)?.y).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("shares only verified aggregate progress with dual consent and retracts it on revocation", async () => {
     const { owner, partner, roomId } = await createPair();
     const consent = { action: "consent", roomId, share: true };
@@ -109,6 +143,7 @@ describe("private collaboration room", () => {
     await command(owner.cookie, approve, undefined);
     expect((await read(partner.cookie)).room.sharedGoal).toBeUndefined();
     await command(partner.cookie, approve, undefined);
+    expect((await readRoom(owner.cookie, roomId)).room.sharedGoalEligible).toBe(true);
     expect((await read(owner.cookie)).room.sharedGoal?.settledIdr).toBe(700_000);
     ledger.set("finance-partner", 100_000);
     expect((await read(owner.cookie)).room.sharedGoal?.settledIdr).toBe(600_000);
@@ -126,6 +161,7 @@ describe("private collaboration room", () => {
     await command(partner.cookie, { ...consent, share: false }, undefined);
     releaseLookup();
     expect((await racingRead).room.sharedGoal).toBeUndefined();
+    expect((await readRoom(owner.cookie, roomId)).room.sharedGoalEligible).toBeUndefined();
     await command(owner.cookie, { action: "revoke", roomId, memberId: partner.response.room!.selfId }, undefined);
     await expect(read(partner.cookie)).rejects.toMatchObject({ status: 403 });
     const state = (await read(owner.cookie)).room;

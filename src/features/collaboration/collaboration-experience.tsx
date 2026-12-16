@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, LockKeyhole, MessageCircle, Send, Share2, Target, UserRound, UserRoundPlus } from "lucide-react";
+import { Check, Copy, LockKeyhole, MessageCircle, Pencil, Send, Share2, Target, UserRound, UserRoundPlus } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Language, RoomItem, RoomTemplate } from "../../game/world";
 import { useCollaboration, type CollaborationController } from "./use-collaboration";
@@ -26,7 +26,7 @@ const copy = {
     messages: "Percakapan privat", empty: "Apa yang mau kalian ubah di kamar?",
     emptySolo: "Tinggalkan pesan untuk pasangan yang akan bergabung.",
     prompts: ["Coba pindahkan sofa ke dekat jendela.", "Perabot mana yang kita prioritaskan?"],
-    chat: "Pesan untuk pasangan", send: "Kirim", self: "Kamu", online: "Aktif", away: "Tidak aktif",
+    chat: "Pesan untuk pasangan", send: "Kirim", self: "Kamu", online: "Aktif", away: "Tidak aktif", editing: "Sedang mengedit",
     privacy: "Izin progres tabungan", share: "Bagikan progres simulasi", hide: "Cabut izin progres",
     privacyDetail: "Ringkasan tampil setelah target disetujui dan kalian berdua mengizinkan berbagi progres.",
     goal: "Target bersama", goalAmount: "Nominal target (Rp)", propose: "Ajukan target", revise: "Perbarui target",
@@ -66,7 +66,7 @@ const copy = {
     messages: "Private conversation", empty: "What would you like to change in the room?",
     emptySolo: "Leave a note for your partner to read when they join.",
     prompts: ["Let’s move the sofa by the window.", "Which piece should we prioritize?"],
-    chat: "Message your partner", send: "Send", self: "You", online: "Online", away: "Away",
+    chat: "Message your partner", send: "Send", self: "You", online: "Online", away: "Away", editing: "Editing",
     privacy: "Savings visibility", share: "Share simulated progress", hide: "Revoke progress sharing",
     privacyDetail: "Your summary appears after you both approve the target and opt in to sharing.",
     goal: "Shared target", goalAmount: "Target amount (Rp)", propose: "Propose target", revise: "Update target",
@@ -214,6 +214,7 @@ function Panel({ language, inviteToken, controller: control, initialFurniture, i
             <ul className={styles.participants}>
               {members.map((member) => {
                 const self = member.id === me?.id;
+                const editing = Boolean(status === "connected" && member.online && member.editing);
                 const memberApproved = proposal?.approvedMemberIds.includes(member.id);
                 return (
                   <li className={styles.participant} key={member.id} data-self={self}>
@@ -229,7 +230,10 @@ function Panel({ language, inviteToken, controller: control, initialFurniture, i
                       )}
                     </div>
                     <div className={styles.memberTools}>
-                      <span className={styles.memberStatus} data-online={member.online}>{member.online ? t.online : t.away}</span>
+                      <span className={styles.memberStatus} data-online={member.online} data-editing={editing}>
+                        {editing && <Pencil size={12} aria-hidden="true" />}
+                        {editing ? t.editing : member.online ? t.online : t.away}
+                      </span>
                       {owner && !self && (
                         <button type="button" className={styles.revoke} disabled={busy} onClick={() => void control.revoke(member.id)}>{t.revoke}</button>
                       )}

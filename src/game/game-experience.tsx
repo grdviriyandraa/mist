@@ -1,18 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { Crosshair, Minus, Move, Plus } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { Crosshair, Minus, Move, Plus, UserRound } from "lucide-react";
 import Image from "next/image";
 import {
   avatarColors, cityBlocked, citySizes, containsTile, findPath, footprint, furniture, landmarks, normalizeRoomItems,
   roomEntrance, roomSizes, sameTile, scenarios, stationEntrance, swatches, templates, validPlacement,
-  type FurnitureKind, type GamePresence, type Landmark, type Language, type RoomItem, type RoomTemplate, type Rotation, type Scenario, type Tile,
+  type FurnitureEditPreview, type FurnitureKind, type GamePresence, type Landmark, type Language, type RemoteFurnitureEdit,
+  type RoomItem, type RoomTemplate, type Rotation, type Scenario, type Tile,
 } from "./world";
-import { drawScene, furnitureThumbnail, getItemAt, getLandmarkAt, roomTilePoint, sceneHeight, sceneWidth, unproject, type Gesture, type ViewMode } from "./scene";
+import {
+  drawScene, furnitureThumbnail, getItemAt, getLandmarkAt, roomAnchorAt, roomTilePoint, sceneHeight, sceneWidth, unproject,
+  type Gesture, type SceneRoomPreview, type ViewMode,
+} from "./scene";
 import { conversations, dialogueActions, dialogueDestination, type DialogueChoice } from "./npc-dialogue";
 import styles from "./game.module.css";
 
-export type { GamePresence, RoomItem, RoomTemplate, Scenario } from "./world";
+export type { FurnitureEditPreview, GamePresence, RemoteFurnitureEdit, RoomItem, RoomTemplate, Scenario } from "./world";
 
 type Props = {
   mode: ViewMode;
@@ -30,6 +34,8 @@ type Props = {
   editorState?: "loading" | "offline";
   onInitialRoomItems?: (items: RoomItem[]) => void;
   onPresence?: (presence: GamePresence) => void;
+  onEditPreview?: (preview: FurnitureEditPreview | null) => void;
+  remoteEdits?: RemoteFurnitureEdit[];
   remotePlayers?: GamePresence[];
   playerLabel?: string;
   template?: RoomTemplate;
@@ -39,11 +45,11 @@ type Change = { before?: RoomItem; after?: RoomItem };
 type VersionedItem = RoomItem & { version?: number };
 type CatalogPiece = Pick<RoomItem, "kind" | "rotation">;
 type Drag = { pointerId: number; point: Tile; item?: RoomItem; pan: boolean; shifted?: boolean; rotation?: Rotation };
-type Preview = { item: RoomItem; valid: boolean; offset?: Tile; sourceId?: string };
 const furnitureKinds = Object.keys(furniture) as FurnitureKind[];
 const transparentDragPixel = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 const noPlayers: GamePresence[] = [];
+const noEdits: RemoteFurnitureEdit[] = [];
 const keyboardDirection: Record<string, Tile> = {
   ArrowUp: { x: -1, y: 0 }, w: { x: -1, y: 0 },
   ArrowDown: { x: 1, y: 0 }, s: { x: 1, y: 0 },
@@ -100,6 +106,13 @@ function draggedPlacement(item: RoomItem, origin: Tile, pointer: Tile, zoom: num
   return { item: { ...item, ...target }, offset: { x: original.x + dx - snapped.x, y: original.y + dy - snapped.y } };
 }
 
+function editPreview(item: RoomItem, offset?: Tile): FurnitureEditPreview {
+  const anchor = roomTilePoint(item);
+  const at = roomAnchorAt({ x: anchor.x + (offset?.x ?? 0), y: anchor.y + (offset?.y ?? 0) });
+  const bound = (value: number, edge: number) => Math.round(Math.max(-2, Math.min(edge + 2, value)) * 100) / 100;
+  return { itemId: item.id, x: bound(at.x, roomSizes.x), y: bound(at.y, roomSizes.y), rotation: item.rotation };
+}
+
 function newFurnitureId() {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   return "item-" + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -115,12 +128,14 @@ export default function GameExperience(props: Props) {
 
 function Experience({
   mode, language, onEnterRoom, onOpenBank, onPlanFurnishing, onOpenPayments, onSaveScenario, progress = 0, storageKey = "default",
-  roomItems, onRoomItemsChange, onSharedEdit, editorState, onInitialRoomItems, onPresence, remotePlayers = noPlayers, playerLabel, template = "kos",
+  roomItems, onRoomItemsChange, onSharedEdit, editorState, onInitialRoomItems, onPresence, remotePlayers = noPlayers,
+  onEditPreview, remoteEdits = noEdits, playerLabel, template = "kos",
 }: Props) {
   const t = (id: string, en: string) => language === "id" ? id : en;
   const canvas = useRef<HTMLCanvasElement>(null);
   const nativeDragImage = useRef<HTMLImageElement>(null);
   const framePlayer = useRef<Tile | undefined>(undefined);
+  const stepClock = useRef<{ destination: Tile; from: Tile; started: number } | undefined>(undefined);
   const speakerHeading = useRef<HTMLHeadingElement>(null);
   const replyHeading = useRef<HTMLHeadingElement>(null);
   const returnChoice = useRef<HTMLButtonElement>(null);
@@ -146,7 +161,7 @@ function Experience({
   const [cell, setCell] = useState<Tile>({ x: 5, y: 5 });
   const [history, setHistory] = useState<Change[]>([]);
   const [redo, setRedo] = useState<Change[]>([]);
-  const [ghost, setGhost] = useState<Preview>();
+  const [ghost, setGhost] = useState<SceneRoomPreview>();
   const [hoveringItem, setHoveringItem] = useState(false);
   const [windowView, setWindowView] = useState<HTMLImageElement>();
   const [thumbnails] = useState(() => mode === "room" ? Object.fromEntries(furnitureKinds.map((kind) => [kind, furnitureThumbnail(kind)])) : {});
@@ -161,7 +176,17 @@ function Experience({
   const drag = useRef<Drag | undefined>(undefined);
   const draggedPiece = useRef<CatalogPiece | undefined>(undefined);
   const reportedLayout = useRef(false);
+  const previewPublisher = useRef(onEditPreview);
+  const publishedPreview = useRef<FurnitureEditPreview | null>(null);
   const items = roomItems ?? localItems;
+  const remoteEditing = useMemo(() => remoteEdits.flatMap(({ memberId, label, preview }) => {
+    const source = items.find(({ id }) => id === preview.itemId);
+    if (!source) return [];
+    const item = { ...source, x: preview.x, y: preview.y, rotation: preview.rotation };
+    const nearest = { ...item, x: Math.round(item.x), y: Math.round(item.y) };
+    return [{ memberId, label, item, ghost: { item, valid: validPlacement(nearest, items), sourceId: source.id } }];
+  }), [items, remoteEdits]);
+  const remoteGhosts = useMemo(() => remoteEditing.map(({ ghost }) => ghost), [remoteEditing]);
   const place = dialogue?.place;
   const choice = dialogue?.choice;
   const selection = items.find(({ id }) => id === selected);
@@ -224,6 +249,32 @@ function Experience({
   }, [avatar, emote, mode, onPresence, player]);
 
   useEffect(() => {
+    previewPublisher.current = onEditPreview;
+  }, [onEditPreview]);
+
+  const publishPreview = useCallback((preview: FurnitureEditPreview | null) => {
+    const publish = previewPublisher.current;
+    const previous = publishedPreview.current;
+    if (!publish || (!preview && !previous)) return;
+    if (preview && previous && preview.itemId === previous.itemId && sameTile(preview, previous) && preview.rotation === previous.rotation) return;
+    publishedPreview.current = preview;
+    publish(preview);
+  }, []);
+
+  useEffect(() => {
+    if (!onEditPreview) return;
+    const clearWhenHidden = () => { if (document.hidden) publishPreview(null); };
+    document.addEventListener("visibilitychange", clearWhenHidden);
+    return () => document.removeEventListener("visibilitychange", clearWhenHidden);
+  }, [onEditPreview, publishPreview]);
+
+  useEffect(() => () => publishPreview(null), [publishPreview]);
+
+  useEffect(() => {
+    if (editorState) publishPreview(null);
+  }, [editorState, publishPreview]);
+
+  useEffect(() => {
     if (!emote) return;
     const timer = window.setTimeout(() => setEmote(false), 1050);
     return () => window.clearTimeout(timer);
@@ -248,19 +299,26 @@ function Experience({
     const ctx = canvas.current?.getContext("2d");
     if (!ctx) return;
     const end = route[0];
-    const begin = framePlayer.current ?? player;
     const face = end ? { x: end.x - player.x, y: end.y - player.y } : direction;
     const start = performance.now();
+    if (!end) stepClock.current = undefined;
+    else if (stepClock.current?.destination !== end) {
+      stepClock.current = { destination: end, from: framePlayer.current ?? player, started: start };
+    }
+    const step = stepClock.current;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const duration = reduced ? 40 : 142;
     let frame = 0;
     function render(current: number) {
-      const phase = end ? Math.min(1, (current - start) / duration) : 1;
-      const position = end ? { x: begin.x + (end.x - begin.x) * phase, y: begin.y + (end.y - begin.y) * phase } : player;
+      const phase = step ? Math.min(1, (current - step.started) / duration) : 1;
+      const position = step ? {
+        x: step.from.x + (step.destination.x - step.from.x) * phase,
+        y: step.from.y + (step.destination.y - step.from.y) * phase,
+      } : player;
       framePlayer.current = position;
       drawScene(ctx!, {
         mode, zoom, shift, player: { ...position, avatar, emote, label: playerLabel }, direction: face,
-        moving: Boolean(end) && !reduced, cadence: current / 35, route, items, selected, ghost, remote: remotePlayers,
+        moving: Boolean(end) && !reduced, cadence: current / 35, route, items, selected, ghost, remote: remotePlayers, remoteGhosts,
         progress: sceneProgress, template, windowView, gesture, gestureMotion: reduced ? 0 : (current - start) / 60,
       });
       if (end && phase < 1 || !end && emote && !reduced && current - start < 850) frame = requestAnimationFrame(render);
@@ -276,7 +334,7 @@ function Experience({
     }
     frame = requestAnimationFrame(render);
     return () => cancelAnimationFrame(frame);
-  }, [avatar, destination, direction, emote, gesture, ghost, items, mode, player, playerLabel, remotePlayers, route, sceneProgress, selected, shift, showDialogue, template, windowView, zoom]);
+  }, [avatar, destination, direction, emote, gesture, ghost, items, mode, player, playerLabel, remoteGhosts, remotePlayers, route, sceneProgress, selected, shift, showDialogue, template, windowView, zoom]);
 
   function playGesture(next: Gesture) {
     setGesture(next);
@@ -448,6 +506,7 @@ function Experience({
       if (!drag.current?.item) setSelected(undefined);
       setGhost(undefined);
       drag.current = undefined;
+      publishPreview(null);
       setNotice("");
       return;
     }
@@ -486,6 +545,7 @@ function Experience({
     if (item) {
       setSelected(item.id);
       setCell(item);
+      if (onEditPreview) publishPreview(editPreview(item));
     }
     drag.current = { pointerId: e.pointerId, point, pan, item };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -513,12 +573,13 @@ function Experience({
     }
   }
 
-  function previewItem(next: RoomItem, dragPreview?: Pick<Preview, "offset" | "sourceId">) {
+  function previewItem(next: RoomItem, dragPreview?: Pick<SceneRoomPreview, "offset" | "sourceId">) {
     if (!dragPreview && (next.x < -1 || next.y < -1 || next.x > roomSizes.x || next.y > roomSizes.y)) {
       setGhost(undefined);
       return;
     }
     setGhost({ offset: dragPreview?.offset, sourceId: dragPreview?.sourceId, item: next, valid: validPlacement(next, items) && !occupiesPlayer(next) });
+    if (dragPreview?.sourceId && onEditPreview && !editorBlocked) publishPreview(editPreview(next, dragPreview.offset));
   }
 
   function previewPlacement(piece: CatalogPiece, at: Tile) {
@@ -534,6 +595,7 @@ function Experience({
     const at = unproject(mode, point, zoom, shift);
     drag.current = undefined;
     setGhost(undefined);
+    publishPreview(null);
     if (held.pan) return;
     if (mode === "city") {
       const target = getLandmarkAt(point, zoom, shift) ?? landmarks.find((landmark) => sameTile(landmark, at));
@@ -555,6 +617,7 @@ function Experience({
     if (drag.current?.pointerId !== e.pointerId) return;
     drag.current = undefined;
     setGhost(undefined);
+    publishPreview(null);
   }
 
   function saveScenario() {
@@ -602,6 +665,21 @@ function Experience({
               placeItem(piece, unproject(mode, logicalPoint(e.clientX, e.clientY), zoom, shift));
             }}
           />
+          {mode === "room" && remoteEditing.map(({ memberId, label, item }) => {
+            const { width, depth } = footprint(item);
+            const anchor = roomTilePoint({ x: item.x + width / 2, y: item.y + depth / 2 });
+            const left = 50 + ((anchor.x - sceneWidth / 2) * zoom + shift.x) / sceneWidth * 100;
+            const itemTop = anchor.y - (item.kind === "rug" ? 15 : 57);
+            const top = 50 + ((itemTop - sceneHeight / 2) * zoom + shift.y) / sceneHeight * 100;
+            return (
+              <div key={memberId} className={styles.remoteEditor} role="status"
+                aria-label={t("Editor jarak jauh", "Remote editor")} data-item-id={item.id}
+                style={{ left: `clamp(68px, ${left}%, calc(100% - 68px))`, top: `clamp(79px, ${top}%, calc(100% - 25px))` }}>
+                <UserRound size={14} aria-hidden="true" />
+                <span>{label}</span>
+              </div>
+            );
+          })}
           <div className={styles.zoom} aria-label={t("Kamera", "Camera")}>
             <button type="button" title={t("Perkecil", "Zoom out")} aria-label={t("Perkecil", "Zoom out")} onClick={() => setZoom((z) => Math.max(.65, z - .2))}><Minus size={17} /></button>
             <button type="button" title={t("Perbesar", "Zoom in")} aria-label={t("Perbesar", "Zoom in")} onClick={() => setZoom((z) => Math.min(2.2, z + .2))}><Plus size={17} /></button>

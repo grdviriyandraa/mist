@@ -9,6 +9,7 @@ export type ViewMode = "city" | "room";
 export type Gesture = "wave" | "celebrate" | "think";
 type Point = { x: number; y: number };
 type Ink = CanvasRenderingContext2D;
+export type SceneRoomPreview = { item: RoomItem; valid: boolean; offset?: Point; sourceId?: string };
 type Frame = {
   mode: ViewMode;
   zoom: number;
@@ -22,7 +23,8 @@ type Frame = {
   route: Tile[];
   items: RoomItem[];
   selected?: string;
-  ghost?: { item: RoomItem; valid: boolean; offset?: Point; sourceId?: string };
+  ghost?: SceneRoomPreview;
+  remoteGhosts?: SceneRoomPreview[];
   remote: GamePresence[];
   progress: number;
   template: RoomTemplate;
@@ -46,11 +48,20 @@ function scenePoint(p: Point, zoom: number, shift: Point) {
 }
 
 export function unproject(mode: ViewMode, p: Point, zoom: number, shift: Point): Tile {
-  const { x, y, step } = view(mode);
   const at = scenePoint(p, zoom, shift);
+  const tile = fractionalTileAt(mode, at);
+  return { x: Math.floor(tile.x), y: Math.floor(tile.y) };
+}
+
+function fractionalTileAt(mode: ViewMode, at: Point): Tile {
+  const { x, y, step } = view(mode);
   const u = (at.x - x) / step;
   const v = 2 * (at.y - y) / step;
-  return { x: Math.floor((v + u) / 2), y: Math.floor((v - u) / 2) };
+  return { x: (v + u) / 2, y: (v - u) / 2 };
+}
+
+export function roomAnchorAt(point: Point): Tile {
+  return fractionalTileAt("room", point);
 }
 
 export function roomTilePoint(tile: Tile): Point {
@@ -1114,16 +1125,14 @@ function drawRoomItem(ctx: Ink, item: RoomItem, state?: "selected" | "blocked", 
 }
 
 export function drawScene(ctx: Ink, frame: Frame) {
-  const { mode, zoom, shift, player, items, selected, ghost, route, remote } = frame;
+  const { mode, zoom, shift, player, items, selected, ghost, route, remote, remoteGhosts = [] } = frame;
   ctx.clearRect(0, 0, sceneWidth, sceneHeight);
   ctx.save();
   ctx.translate(sceneWidth / 2 + shift.x, sceneHeight / 2 + shift.y);
   ctx.scale(zoom, zoom);
   ctx.translate(-sceneWidth / 2, -sceneHeight / 2);
   const depth: { z: number; draw: () => void }[] = [];
-  const drawPreview = () => {
-    if (ghost) drawRoomItem(ctx, ghost.item, ghost.valid ? undefined : "blocked", ghost.offset, true);
-  };
+  const drawPreview = (preview: SceneRoomPreview) => drawRoomItem(ctx, preview.item, preview.valid ? undefined : "blocked", preview.offset, true);
   drawGround(ctx, mode, frame.template, frame.windowView);
   if (mode === "city") {
     for (const b of cityBuildings) depth.push({ z: b.x + b.y + b.w + b.d - .05, draw: () => paintCityBuilding(ctx, b) });
@@ -1131,13 +1140,15 @@ export function drawScene(ctx: Ink, frame: Frame) {
     for (const light of lights) depth.push({ z: light.x + light.y, draw: () => streetLight(ctx, light) });
   } else {
     roomProgress(ctx, frame.progress);
+    const movingItems = new Set(remoteGhosts.map(({ sourceId }) => sourceId));
     for (const item of items) {
-      if (item.id === ghost?.sourceId) continue;
+      if (item.id === ghost?.sourceId || movingItems.has(item.id)) continue;
       const state = item.id === selected ? "selected" : undefined;
       if (item.kind === "rug") drawRoomItem(ctx, item, state);
       else depth.push({ z: pieceDepth(item), draw: () => drawRoomItem(ctx, item, state) });
     }
-    if (ghost?.item.kind === "rug") drawPreview();
+    for (const preview of remoteGhosts) if (preview.item.kind === "rug") drawPreview(preview);
+    if (ghost?.item.kind === "rug") drawPreview(ghost);
   }
   for (const point of route.slice(0, 25)) {
     const p = project(mode, point.x + .5, point.y + .5, 2);
@@ -1148,6 +1159,7 @@ export function drawScene(ctx: Ink, frame: Frame) {
   for (const r of remote) depth.push({ z: r.x + r.y + 1, draw: () => avatar(ctx, mode, r, 0, { x: 1, y: 0 }, true) });
   depth.sort((a, b) => a.z - b.z).forEach(({ draw }) => draw());
   if (mode === "city") for (const place of landmarks) pin(ctx, place);
-  if (ghost?.item.kind !== "rug") drawPreview();
+  for (const preview of remoteGhosts) if (preview.item.kind !== "rug") drawPreview(preview);
+  if (ghost && ghost.item.kind !== "rug") drawPreview(ghost);
   ctx.restore();
 }

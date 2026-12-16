@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
     return json(await readRoom(
       request.cookies.get(collaborationCookie)?.value,
       request.nextUrl.searchParams.get("roomId") ?? "",
-      readProjection,
+      request.nextUrl.searchParams.get("live") === "1" ? undefined : readProjection,
     ));
   } catch (error) {
     return errorResponse(error);
@@ -76,8 +76,8 @@ export async function POST(request: NextRequest) {
     const token = request.cookies.get(collaborationCookie)?.value;
     const { response, cookie } = await command(token, input, await financeFor(request, token, input));
     const active = response.room;
-    const refresh = active?.shareProgress && active.goalProposal?.approved
-      && !(input.action === "heartbeat" && input.avatar !== undefined);
+    const refresh = active?.sharedGoalEligible && input.action !== "edit"
+      && !(input.action === "heartbeat" && (input.live === true || input.avatar !== undefined || input.editing !== undefined));
     const result = json(refresh ? { ...response, ...await readRoom(cookie ?? token, active.id, readProjection) } : response);
     if (cookie) {
       result.cookies.set(collaborationCookie, cookie, {

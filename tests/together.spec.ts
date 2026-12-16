@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { devices, expect, test, type APIRequestContext, type BrowserContext, type Locator } from "@playwright/test";
 import type { RoomSnapshot } from "../src/features/collaboration/contracts";
 
 test("Together Mode has an entry directly above the mobile studio editor", async ({ page }) => {
@@ -56,6 +56,123 @@ async function roomState(request: APIRequestContext, roomId: string) {
   expect(result.ok()).toBeTruthy();
   return ((await result.json()) as { room: RoomSnapshot }).room;
 }
+
+async function openShareablePreview(context: BrowserContext, baseURL: string | undefined) {
+  const shareKey = process.env.MIST_E2E_VERCEL_SHARE;
+  if (!shareKey) return;
+  const url = new URL("/lab/build/workspace", baseURL);
+  url.searchParams.set("_vercel_share", shareKey);
+  const granted = await context.request.get(url.href).catch(() => undefined);
+  expect(granted?.status(), "The shareable link should open Preview without Vercel login").toBe(200);
+  expect((await context.cookies(baseURL)).some(({ name }) => name === "_vercel_jwt")).toBe(true);
+}
+
+async function canvasPoint(canvas: Locator, x: number, y: number) {
+  await canvas.scrollIntoViewIfNeeded();
+  const bounds = await canvas.boundingBox();
+  if (!bounds) throw new Error("The room canvas is out of view.");
+  return {
+    x: Math.round(bounds.x + bounds.width * x / 1100),
+    y: Math.round(bounds.y + bounds.height * y / 670),
+  };
+}
+
+test("two phones see who is dragging furniture before its position is saved", async ({ browser, baseURL }, testInfo) => {
+  test.setTimeout(90_000);
+  const phone = { ...devices["iPhone 13"], baseURL, reducedMotion: "reduce" as const };
+  const ownerContext = await browser.newContext(phone);
+  const partnerContext = await browser.newContext(phone);
+  try {
+    await Promise.all([openShareablePreview(ownerContext, baseURL), openShareablePreview(partnerContext, baseURL)]);
+    const owner = await ownerContext.newPage();
+    await owner.goto("/lab/build/workspace", { waitUntil: "domcontentloaded" });
+    await owner.getByRole("button", { name: "Buka Together Mode" }).tap();
+    const ownerLobby = owner.getByRole("region", { name: "Together Mode" });
+    await ownerLobby.getByRole("button", { name: "Buat ruang privat" }).tap();
+    await ownerLobby.getByRole("button", { name: "Buat tautan undangan" }).tap();
+    const invite = await ownerLobby.getByRole("textbox", { name: "Buat tautan undangan" }).inputValue();
+    const roomId = await owner.evaluate(() => localStorage.getItem("mist-together-room"));
+    if (!roomId) throw new Error("The room was not created.");
+
+    const partner = await partnerContext.newPage();
+    await partner.goto(invite, { waitUntil: "domcontentloaded" });
+    const partnerLobby = partner.getByRole("region", { name: "Together Mode" });
+    await partnerLobby.getByRole("button", { name: "Terima undangan" }).tap();
+    await expect(ownerLobby.getByText("Naya", { exact: true })).toBeVisible();
+    await partner.getByRole("button", { name: "Tata kamar bersama" }).tap();
+
+    const ownerGame = owner.getByRole("region", { name: "Pembangun kamar" });
+    const partnerGame = partner.getByRole("region", { name: "Pembangun kamar" });
+    const ownerCanvas = ownerGame.locator("canvas");
+    const partnerCanvas = partnerGame.locator("canvas");
+    const rug = "f-rug-3-4";
+    const partnerItems = partnerGame.getByRole("combobox", { name: "Objek di kamar" });
+    await partnerItems.selectOption(rug);
+    await expect(partnerGame.getByLabel("Kolom", { exact: true })).toHaveValue("3");
+    await expect(partnerGame.getByLabel("Baris", { exact: true })).toHaveValue("4");
+
+    const touch = await ownerContext.newCDPSession(owner);
+    const start = await canvasPoint(ownerCanvas, 489, 436);
+    const drop = await canvasPoint(ownerCanvas, 489, 482);
+    const partnerIndicator = partnerGame.getByRole("status", { name: "Editor jarak jauh" });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+    const began = Date.now();
+    await expect(partnerIndicator).toContainText("Raka", { timeout: 4500 });
+    const indicatorMs = Date.now() - began;
+    await expect(partnerIndicator).toHaveAttribute("data-item-id", rug);
+    const firstPosition = await partnerIndicator.getAttribute("style");
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [drop] });
+    const moved = Date.now();
+    await expect(ownerCanvas).toHaveAttribute("data-cursor", "moving");
+    await expect(partnerIndicator).not.toHaveAttribute("style", firstPosition ?? "", { timeout: 4500 });
+    const previewMs = Date.now() - moved;
+    await expect(partnerLobby.getByText("Sedang mengedit", { exact: true })).toBeVisible();
+    await expect(partnerGame.getByLabel("Kolom", { exact: true })).toHaveValue("3");
+    await expect(partnerGame.getByLabel("Baris", { exact: true })).toHaveValue("4");
+    expect((await roomState(partner.request, roomId)).furniture.find(({ id }) => id === rug)).toMatchObject({ x: 3, y: 4 });
+    if (process.env.MIST_E2E_VERCEL_SHARE) {
+      await partnerCanvas.locator("..").screenshot({ path: testInfo.outputPath("preview-live-edit.png"), scale: "css" });
+    }
+
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const released = Date.now();
+    await expect.poll(async () => {
+      // The inspector's coordinate controls hold a draft. Reselect to read the live item.
+      await partnerItems.selectOption("");
+      await partnerItems.selectOption(rug);
+      return partnerGame.getByLabel("Baris", { exact: true }).inputValue();
+    }, { timeout: 4500 }).toBe("5");
+    const committedMs = Date.now() - released;
+    await expect(partnerGame.getByLabel("Kolom", { exact: true })).toHaveValue("4");
+    await expect(partnerIndicator).toHaveCount(0);
+
+    const partnerTouch = await partnerContext.newCDPSession(partner);
+    await partnerTouch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [await canvasPoint(partnerCanvas, 489, 482)] });
+    const ownerIndicator = ownerGame.getByRole("status", { name: "Editor jarak jauh" });
+    await expect(ownerIndicator).toContainText("Naya", { timeout: 4500 });
+    const reversePosition = await ownerIndicator.getAttribute("style");
+    await partnerTouch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [await canvasPoint(partnerCanvas, 489, 436)] });
+    await expect(ownerIndicator).not.toHaveAttribute("style", reversePosition ?? "", { timeout: 4500 });
+    await partnerTouch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    await expect(ownerIndicator).toHaveCount(0, { timeout: 4500 });
+    await expect(ownerGame.getByLabel("Baris", { exact: true })).toHaveValue("5");
+
+    await partnerGame.getByRole("button", { name: "Atur rencana tabungan" }).tap();
+    await expect(partner.getByText("Dari tata letak Studio Kreator", { exact: true })).toBeVisible();
+    await partner.getByRole("button", { name: "Kembali ke kamar" }).tap();
+    await expect(partner).toHaveURL(/\/lab\/build\/together\?from=bank$/);
+    await partner.reload({ waitUntil: "domcontentloaded" });
+    await partnerItems.selectOption(rug);
+    await expect(partnerGame.getByLabel("Kolom", { exact: true })).toHaveValue("4");
+    await expect(partnerGame.getByLabel("Baris", { exact: true })).toHaveValue("5");
+    if (process.env.MIST_E2E_VERCEL_SHARE) {
+      console.log(`Preview sync in ms (one run): indicator ${indicatorMs}, drag ${previewMs}, drop ${committedMs}`);
+    }
+    await expect(partnerGame.getByRole("status", { name: "Editor jarak jauh" })).toHaveCount(0);
+  } finally {
+    await Promise.all([ownerContext.close(), partnerContext.close()]);
+  }
+});
 
 test("bank returns to the captured shared room even when another tab changes the active room", async ({ page, context }) => {
   await page.goto("/lab/build/workspace");

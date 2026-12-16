@@ -6,12 +6,17 @@ export type SharedFurniture = RoomFurniture & { version: number };
 
 export type AvatarPresence = GamePresence;
 
+export type FurnitureEditPreview = Pick<RoomFurniture, "x" | "y" | "rotation"> & { itemId: string };
+
+export type FurnitureEditPresence = FurnitureEditPreview & { version: number };
+
 export type RoomMember = {
   id: string;
   name: string;
   role: "owner" | "partner";
   online: boolean;
   avatar?: AvatarPresence;
+  editing?: FurnitureEditPreview;
 };
 
 export type RoomMessage = {
@@ -37,6 +42,7 @@ export type RoomSnapshot = {
   messages: RoomMessage[];
   goalProposal?: GoalProposal & { approved: boolean };
   shareProgress: boolean;
+  sharedGoalEligible?: true;
   sharedGoal?: { targetIdr: number; settledIdr: number };
 };
 
@@ -48,7 +54,7 @@ export type RoomCommand =
   | { action: "create"; name: string; furniture?: RoomFurniture[]; template?: RoomTemplate }
   | { action: "accept"; invite: string; name: string }
   | { action: "invite"; roomId: string }
-  | { action: "heartbeat"; roomId: string; avatar?: AvatarPresence }
+  | { action: "heartbeat"; roomId: string; avatar?: AvatarPresence; editing?: FurnitureEditPresence | null; live?: true }
   | { action: "chat"; roomId: string; operationId: string; text: string }
   | { action: "edit"; roomId: string; operationId: string; changes: FurnitureChange[] }
   | { action: "proposeTarget"; roomId: string; targetIdr: number }

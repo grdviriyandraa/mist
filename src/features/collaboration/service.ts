@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { normalizeRoomItems, roomDepth, roomWidth, templates, type RoomTemplate } from "../../game/world";
-import type { AvatarPresence, RoomResponse, RoomSnapshot } from "./contracts";
+import type { AvatarPresence, FurnitureEditPreview, RoomResponse, RoomSnapshot } from "./contracts";
 import { readStore, updateStore, type StoredMember, type StoredRoom, type StoreState } from "./storage";
 
 export const collaborationCookie = "mist_room";
@@ -8,6 +8,7 @@ export const sessionSeconds = 1_209_600;
 const sessionLife = sessionSeconds * 1000;
 const inviteLife = 10 * 60_000;
 const onlineWindow = 12_000;
+const editingWindow = 2500;
 
 export class CollaborationError extends Error {
   constructor(readonly status: number, readonly code: string) {
@@ -54,6 +55,14 @@ function requireMembership(store: StoreState, token: string, roomId: string, now
   return { room, member };
 }
 
+function editingPreview(room: StoredRoom, editing: StoredMember["editing"], now: number): FurnitureEditPreview | undefined {
+  if (!editing || editing.expiresAt <= now) return;
+  const { itemId, x, y, rotation, version } = editing.presence;
+  if (room.furniture.some((item) => item.id === itemId && item.version === version)) {
+    return { itemId, x, y, rotation };
+  }
+}
+
 function snapshot(room: StoredRoom, member: StoredMember, now: number): RoomSnapshot {
   const proposal = room.goalProposal;
   const approved = !!proposal && room.members.length === 2 && room.members.every(
@@ -64,14 +73,16 @@ function snapshot(room: StoredRoom, member: StoredMember, now: number): RoomSnap
     template: room.template ?? "kos",
     selfId: member.id,
     revision: room.revision,
-    members: room.members.map(({ id, name, role, seenAt, avatar }) => ({
+    members: room.members.map(({ id, name, role, seenAt, avatar, editing }) => ({
       id, name, role, online: now - seenAt < onlineWindow,
       avatar: now - seenAt < onlineWindow ? avatar : undefined,
+      editing: editingPreview(room, editing, now),
     })),
     furniture: room.furniture,
     messages: room.messages,
     goalProposal: proposal && { ...proposal, approved },
     shareProgress: member.shared ?? false,
+    sharedGoalEligible: approved && room.members.every((person) => person.shared && person.financeId) ? true : undefined,
   };
 }
 
@@ -113,6 +124,21 @@ function presence(value: unknown): AvatarPresence {
     throw new CollaborationError(400, "invalid");
   }
   return { x, y, avatar, emote };
+}
+
+function editPresence(room: StoredRoom, value: unknown, now: number): StoredMember["editing"] {
+  if (value === null) return;
+  const { itemId: objectId, x, y, rotation, version } = record(value);
+  const itemId = id(objectId);
+  if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)
+    || x < -2 || y < -2 || x > roomWidth + 2 || y > roomDepth + 2
+    || (rotation !== 0 && rotation !== 1 && rotation !== 2 && rotation !== 3)
+    || typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+    throw new CollaborationError(400, "invalid");
+  }
+  if (room.furniture.some((item) => item.id === itemId && item.version === version)) {
+    return { presence: { itemId, x, y, rotation, version }, expiresAt: now + editingWindow };
+  }
 }
 
 function edit(room: StoredRoom, member: StoredMember, request: Record<string, unknown>) {
@@ -157,8 +183,7 @@ export async function readRoom(rawToken: string | undefined, roomId: string, rea
     const now = Date.now();
     const { room, member } = requireMembership(state, token, requested, now);
     const current = snapshot(room, member, now);
-    const eligible = current.goalProposal?.approved && room.members.every((person) => person.shared && person.financeId);
-    const accounts = eligible ? room.members.map((person) => ({
+    const accounts = readFinance && current.sharedGoalEligible ? room.members.map((person) => ({
       memberId: person.id, projectionId: person.financeId!, persona: person.role === "owner" ? "raka" as const : "naya" as const,
     })) : undefined;
     const approvalKey = accounts && JSON.stringify([current.goalProposal?.version, accounts]);
@@ -279,6 +304,8 @@ export async function command(
       }
       case "heartbeat":
         if (request.avatar !== undefined) member.avatar = presence(request.avatar);
+        if (request.editing !== undefined) member.editing = editPresence(room, request.editing, now);
+        else if (member.editing && member.editing.expiresAt <= now) delete member.editing;
         break;
       case "consent":
         if (typeof request.share !== "boolean") throw new CollaborationError(400, "invalid");

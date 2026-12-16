@@ -1,12 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { GamePresence, Language, RoomItem, RoomTemplate } from "../../game/world";
-import type { FurnitureChange, RoomCommand, RoomResponse, RoomSnapshot, SharedFurniture } from "./contracts";
+import { roomDepth, roomWidth, type GamePresence, type Language, type RoomItem, type RoomTemplate } from "../../game/world";
+import type {
+  FurnitureChange, FurnitureEditPresence, FurnitureEditPreview, RoomCommand, RoomResponse, RoomSnapshot, SharedFurniture,
+} from "./contracts";
 
 const roomStorage = "mist-together-room";
 const acceptedStorage = "mist-together-accepted";
 const endpoint = "/api/collaboration";
+const presenceInterval = 220;
+const presenceKeepAlive = 4200;
+const previewKeepAlive = 850;
+const projectionInterval = 1700;
 
 export type FurnitureSaveResult = { ok: true; furniture: SharedFurniture[] } | { ok: false };
 
@@ -15,13 +21,18 @@ type RoomRestore = {
   resumeRoomId?: string | null;
 };
 
+type RoomActivity = {
+  avatar?: GamePresence;
+  editing?: FurnitureEditPresence | null;
+};
+
 class ResponseError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
   }
 }
 
-async function request(input?: RoomCommand, roomId?: string): Promise<RoomResponse> {
+async function request(input?: RoomCommand, roomId?: string, liveOnly = false): Promise<RoomResponse> {
   const options: RequestInit = {
     cache: "no-store", signal: AbortSignal.timeout(7000),
   };
@@ -30,7 +41,7 @@ async function request(input?: RoomCommand, roomId?: string): Promise<RoomRespon
     options.headers = { "Content-Type": "application/json" };
     options.body = JSON.stringify(input);
   }
-  const url = roomId ? `${endpoint}?roomId=${encodeURIComponent(roomId)}` : endpoint;
+  const url = roomId ? `${endpoint}?roomId=${encodeURIComponent(roomId)}${liveOnly ? "&live=1" : ""}` : endpoint;
   const result = await fetch(url, options);
   const body = await result.json() as RoomResponse;
   if (!result.ok) throw new ResponseError(result.status, body.notice ?? "unavailable");
@@ -67,14 +78,13 @@ export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { 
   const live = useRef<RoomSnapshot>(undefined);
   const epoch = useRef(0);
   const sending = useRef(false);
-  const priorPose = useRef<GamePresence>(undefined);
-  const lastPose = useRef(0);
-  const poseTimeout = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const activity = useRef<RoomActivity>({});
+  const wakeSync = useRef<() => void>(undefined);
 
   const abandon = useCallback((affectedRoomId: string | undefined) => {
     epoch.current++;
     live.current = undefined;
-    priorPose.current = undefined;
+    activity.current = {};
     setRoom(undefined);
     setInviteUrl("");
     setStatus("idle");
@@ -86,12 +96,16 @@ export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { 
     } catch { /* Session remains usable without storage. */ }
   }, []);
 
-  const applySnapshot = useCallback((snapshot: RoomSnapshot | undefined, currentEpoch: number) => {
+  const applySnapshot = useCallback((snapshot: RoomSnapshot | undefined, currentEpoch: number, liveOnly = false) => {
     if (!snapshot || currentEpoch !== epoch.current) return;
     const old = live.current;
     if (old?.id === snapshot.id && old.revision > snapshot.revision) return;
-    live.current = snapshot;
-    setRoom(snapshot);
+    const current = liveOnly && snapshot.sharedGoalEligible && old?.id === snapshot.id
+      && old.goalProposal?.version === snapshot.goalProposal?.version
+      ? { ...snapshot, sharedGoal: old.sharedGoal }
+      : snapshot;
+    live.current = current;
+    setRoom(current);
     setStatus("connected");
     if (snapshot.members.length > 1) setInviteUrl("");
   }, []);
@@ -121,7 +135,7 @@ export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { 
     let retry: ReturnType<typeof setTimeout>;
     const currentEpoch = ++epoch.current;
     live.current = undefined;
-    priorPose.current = undefined;
+    activity.current = {};
     const finish = () => {
       if (!disposed) setRestored({ inviteToken, resumeRoomId });
     };
@@ -165,32 +179,82 @@ export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { 
     if (!roomId) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
-    let lastHeartbeat = 0;
+    let nextSyncAt = 0;
+    let inFlight = false;
+    let failures = 0;
+    let lastWrite = 0;
+    let lastProjection = Date.now();
+    let sent: RoomActivity = {};
     const currentEpoch = epoch.current;
-    async function poll() {
-      if (disposed || currentEpoch !== epoch.current || !roomId) return;
+    const currentRoomId = roomId;
+
+    const peerIsOnline = () => live.current?.members.some((member) => member.id !== live.current?.selfId && member.online);
+    const activityChanged = () => activity.current.avatar !== sent.avatar || activity.current.editing !== sent.editing;
+
+    function schedule(delay: number) {
+      clearTimeout(timer);
+      nextSyncAt = Date.now() + delay;
+      timer = setTimeout(() => void sync(), delay);
+    }
+
+    function wake() {
+      if (disposed || inFlight || failures || document.hidden || !peerIsOnline()) return;
+      const delay = Math.max(0, presenceInterval - (Date.now() - lastWrite));
+      if (Date.now() + delay < nextSyncAt) schedule(delay);
+    }
+
+    function visibilityChanged() {
+      if (!disposed && !inFlight && !document.hidden) schedule(0);
+    }
+
+    async function sync() {
+      if (disposed || currentEpoch !== epoch.current) return;
+      inFlight = true;
+      const now = Date.now();
+      const desired = activity.current;
+      const writeAge = now - lastWrite;
+      const peerOnline = peerIsOnline();
+      const readProjection = live.current?.sharedGoalEligible && now - lastProjection >= projectionInterval;
+      const writePresence = !readProjection && !document.hidden && writeAge >= presenceInterval && (
+        writeAge >= presenceKeepAlive || peerOnline && (activityChanged() || Boolean(desired.editing && writeAge >= previewKeepAlive))
+      );
       try {
-        const beat = Date.now() - lastHeartbeat > 4500 && document.visibilityState !== "hidden";
-        if (beat) lastHeartbeat = Date.now();
-        const result = beat ? await request({ action: "heartbeat", roomId }) : await request(undefined, roomId);
-        if (!disposed) {
-          applySnapshot(result.room, currentEpoch);
+        if (writePresence) lastWrite = now;
+        const result = writePresence
+          ? await request({ action: "heartbeat", roomId: currentRoomId, ...desired, live: true })
+          : await request(undefined, currentRoomId, !readProjection);
+        if (!disposed && currentEpoch === epoch.current) {
+          if (writePresence) sent = desired;
+          if (readProjection) lastProjection = Date.now();
+          failures = 0;
+          applySnapshot(result.room, currentEpoch, !readProjection);
           setNotice((previous) => previous === "unavailable" ? undefined : previous);
         }
       } catch (error) {
-        if (!disposed) handleError(error, currentEpoch, roomId);
+        failures++;
+        if (!disposed) handleError(error, currentEpoch, currentRoomId);
       } finally {
+        inFlight = false;
         if (!disposed && currentEpoch === epoch.current) {
-          timer = setTimeout(poll, document.visibilityState === "hidden" ? 3000 : 650);
+          const editing = activity.current.editing || live.current?.members.some((member) => member.editing);
+          const delay = document.hidden ? 3000
+            : failures ? Math.min(3000, 550 * 2 ** failures)
+            : !peerIsOnline() ? 850
+            : activityChanged() ? Math.max(0, presenceInterval - (Date.now() - lastWrite))
+            : editing ? 245 : 350;
+          schedule(delay);
         }
       }
     }
-    void poll();
+
+    wakeSync.current = wake;
+    document.addEventListener("visibilitychange", visibilityChanged);
+    void sync();
     return () => {
       disposed = true;
       clearTimeout(timer);
-      clearTimeout(poseTimeout.current);
-      poseTimeout.current = undefined;
+      wakeSync.current = undefined;
+      document.removeEventListener("visibilitychange", visibilityChanged);
     };
   }, [roomId, applySnapshot, handleError]);
 
@@ -216,7 +280,7 @@ export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { 
         } catch { /* Session remains usable without storage. */ }
       }
       if (input.action === "leave") abandon(input.roomId);
-      else applySnapshot(result.room, currentEpoch);
+      else applySnapshot(result.room, currentEpoch, input.action === "edit");
       onAcknowledged?.(result.room);
       if (result.invite) setInviteUrl(new URL(`/lab/invite/${result.invite}`, location.origin).href);
       return true;
@@ -238,22 +302,29 @@ export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { 
   }, [abandon, handleError, applySnapshot, restoring]);
 
   const publishPresence = useCallback((avatar: GamePresence) => {
-    const previous = priorPose.current;
+    const previous = activity.current.avatar;
     if (previous?.x === avatar.x && previous.y === avatar.y && previous.avatar === avatar.avatar
       && previous.emote === avatar.emote) return;
-    priorPose.current = avatar;
-    if (!live.current || poseTimeout.current) return;
-    poseTimeout.current = setTimeout(() => {
-      poseTimeout.current = undefined;
-      const current = live.current;
-      const pose = priorPose.current;
-      if (!current || !pose) return;
-      lastPose.current = Date.now();
-      const currentEpoch = epoch.current;
-      void request({ action: "heartbeat", roomId: current.id, avatar: pose })
-        .catch((error: unknown) => handleError(error, currentEpoch, current.id));
-    }, Math.max(0, 235 - (Date.now() - lastPose.current)));
-  }, [handleError]);
+    activity.current = { ...activity.current, avatar };
+    wakeSync.current?.();
+  }, []);
+
+  const publishEditing = useCallback((preview: FurnitureEditPreview | null) => {
+    const previous = activity.current.editing;
+    if (!preview) {
+      if (!previous) return;
+      activity.current = { ...activity.current, editing: null };
+    } else {
+      const item = live.current?.furniture.find(({ id }) => id === preview.itemId);
+      if (!item || !Number.isFinite(preview.x) || !Number.isFinite(preview.y)) return;
+      const x = Math.round(Math.max(-2, Math.min(roomWidth + 2, preview.x)) * 100) / 100;
+      const y = Math.round(Math.max(-2, Math.min(roomDepth + 2, preview.y)) * 100) / 100;
+      const version = previous?.itemId === preview.itemId ? previous.version : item.version;
+      if (previous?.itemId === preview.itemId && previous.x === x && previous.y === y && previous.rotation === preview.rotation) return;
+      activity.current = { ...activity.current, editing: { ...preview, x, y, version } };
+    }
+    wakeSync.current?.();
+  }, []);
 
   const saveFurniture = useCallback(async (next: RoomItem[], base?: SharedFurniture[]): Promise<FurnitureSaveResult> => {
     const current = live.current;
@@ -267,7 +338,7 @@ export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { 
   }, [submit]);
 
   return {
-    room: activeRoom, busy, status, notice, restoring, inviteUrl, publishPresence, saveFurniture,
+    room: activeRoom, busy, status, notice, restoring, inviteUrl, publishPresence, publishEditing, saveFurniture,
     create: (name: string, furniture?: RoomItem[], template?: RoomTemplate) => submit({ action: "create", name, furniture, template }),
     accept: (name: string) => inviteToken ? submit({ action: "accept", invite: inviteToken, name }) : Promise.resolve(false),
     generateInvite: () => roomId ? submit({ action: "invite", roomId }) : Promise.resolve(false),

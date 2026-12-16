@@ -135,6 +135,8 @@
 }
 .memberStatus::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .memberStatus[data-online="true"] { color: #176044; }
+.memberStatus[data-editing="true"] { color: var(--brand, #1951a6); }
+.memberStatus[data-editing="true"]::before { display: none; }
 .panel button.revoke { justify-self: end; min-height: 32px; padding-block: 3px; font-size: .73rem; }
 .panel button.inviteButton { grid-column: 2 / -1; justify-self: start; margin-top: 3px; min-height: 44px; }
 
