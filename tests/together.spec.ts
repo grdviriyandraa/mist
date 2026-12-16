@@ -86,6 +86,7 @@ test("two phones see who is dragging furniture before its position is saved", as
     await Promise.all([openShareablePreview(ownerContext, baseURL), openShareablePreview(partnerContext, baseURL)]);
     const owner = await ownerContext.newPage();
     await owner.goto("/lab/build/workspace", { waitUntil: "domcontentloaded" });
+    await expect(owner.getByText("Ruang pribadi", { exact: true })).toBeVisible();
     await owner.getByRole("button", { name: "Buka Together Mode" }).tap();
     const ownerLobby = owner.getByRole("region", { name: "Together Mode" });
     await ownerLobby.getByRole("button", { name: "Buat ruang privat" }).tap();
