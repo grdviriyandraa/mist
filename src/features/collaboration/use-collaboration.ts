@@ -339,7 +339,7 @@ export function useCollaboration({ inviteToken, resumeRoomId }: RoomRestore & { 
       if (input.action === "leave") abandon(input.roomId);
       else applySnapshot(result.room, currentEpoch, input.action === "edit");
       onAcknowledged?.(result.room);
-      if (result.invite) setInviteUrl(new URL(`/lab/invite/${result.invite}`, location.origin).href);
+      if (result.invite) setInviteUrl(result.inviteUrl ?? new URL(`/lab/invite/${result.invite}`, location.origin).href);
       return true;
     } catch (error) {
       handleError(error, currentEpoch, "roomId" in input ? input.roomId : undefined);

@@ -11,6 +11,15 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+function previewInviteUrl(invite: string | undefined) {
+  const share = process.env.MIST_PREVIEW_SHARE_URL?.trim();
+  if (process.env.VERCEL_ENV !== "preview" || !invite || !share) return;
+  const url = URL.parse(share);
+  if (url?.protocol !== "https:" || !url.searchParams.get("_vercel_share")) return;
+  url.pathname = `/lab/invite/${encodeURIComponent(invite)}`;
+  return url.href;
+}
+
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
 }
@@ -78,7 +87,11 @@ export async function POST(request: NextRequest) {
     const active = response.room;
     const refresh = active?.sharedGoalEligible && input.action !== "edit"
       && !(input.action === "heartbeat" && (input.live === true || input.avatar !== undefined || input.editing !== undefined));
-    const result = json(refresh ? { ...response, ...await readRoom(cookie ?? token, active.id, readProjection) } : response);
+    const result = json({
+      ...response,
+      ...(refresh ? await readRoom(cookie ?? token, active.id, readProjection) : {}),
+      inviteUrl: previewInviteUrl(response.invite),
+    });
     if (cookie) {
       result.cookies.set(collaborationCookie, cookie, {
         httpOnly: true, secure: request.nextUrl.protocol === "https:"

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import { openShareablePreview } from './preview'
 
 async function confirm(page: Page, openName: string) {
   await page.getByRole('button', { name: openName, exact: true }).click()
@@ -37,8 +38,9 @@ test('keyboard cancellation restores focus and approval focuses the funding view
   await expect(page.getByLabel('Jenis penerimaan')).toBeFocused()
 })
 
-test('Raka starts the plan in the studio and returns with settled goal progress', async ({ page }) => {
+test('Raka starts the plan in the studio and returns with settled goal progress', async ({ page, context, baseURL }) => {
   test.setTimeout(120_000)
+  await openShareablePreview(context, baseURL)
   await page.goto('/lab/build/workspace', { waitUntil: 'domcontentloaded' })
   await page.getByRole('button', { name: 'Atur rencana tabungan' }).click()
   await expect(page.getByRole('heading', { name: 'Rancang alokasi bulanan' })).toBeVisible()

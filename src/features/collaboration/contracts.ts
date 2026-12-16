@@ -66,5 +66,6 @@ export type RoomCommand =
 export type RoomResponse = {
   room?: RoomSnapshot;
   invite?: string;
+  inviteUrl?: string;
   notice?: string;
 };

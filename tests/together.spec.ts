@@ -1,5 +1,6 @@
-import { devices, expect, test, type APIRequestContext, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { devices, expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import type { RoomSnapshot } from "../src/features/collaboration/contracts";
+import { openShareablePreview } from "./preview";
 
 test("Together Mode has an entry directly above the mobile studio editor", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 });
@@ -57,16 +58,6 @@ async function roomState(request: APIRequestContext, roomId: string) {
   return ((await result.json()) as { room: RoomSnapshot }).room;
 }
 
-async function openShareablePreview(context: BrowserContext, baseURL: string | undefined) {
-  const shareKey = process.env.MIST_E2E_VERCEL_SHARE;
-  if (!shareKey) return;
-  const url = new URL("/lab/build/workspace", baseURL);
-  url.searchParams.set("_vercel_share", shareKey);
-  const granted = await context.request.get(url.href).catch(() => undefined);
-  expect(granted?.status(), "The shareable link should open Preview without Vercel login").toBe(200);
-  expect((await context.cookies(baseURL)).some(({ name }) => name === "_vercel_jwt")).toBe(true);
-}
-
 async function canvasPoint(canvas: Locator, x: number, y: number) {
   await canvas.scrollIntoViewIfNeeded();
   const bounds = await canvas.boundingBox();
@@ -109,7 +100,7 @@ test("two phones converge on concurrent drags and recover after a disconnect", a
   const ownerContext = await browser.newContext(phone);
   const partnerContext = await browser.newContext(phone);
   try {
-    await Promise.all([openShareablePreview(ownerContext, baseURL), openShareablePreview(partnerContext, baseURL)]);
+    await openShareablePreview(ownerContext, baseURL);
     const ownerPage = await ownerContext.newPage();
     await ownerPage.goto("/lab/build/workspace");
     await expect(ownerPage.getByText("Ruang pribadi", { exact: true })).toBeVisible();
@@ -121,7 +112,10 @@ test("two phones converge on concurrent drags and recover after a disconnect", a
     const roomId = await ownerPage.evaluate(() => localStorage.getItem("mist-together-room"));
     if (!roomId) throw new Error("The shared room was not created.");
     const partnerPage = await partnerContext.newPage();
-    await partnerPage.goto(invite);
+    expect(await partnerContext.cookies()).toHaveLength(0);
+    const join = await partnerPage.goto(invite).catch(() => undefined);
+    expect(join?.status(), "A fresh guest can open the invite directly").toBe(200);
+    await expect(partnerPage).toHaveURL(/\/lab\/invite\/[\w-]+$/);
     await partnerPage.getByRole("button", { name: "Terima undangan" }).tap();
     await expect(lobby.getByText("Naya", { exact: true })).toBeVisible();
 
